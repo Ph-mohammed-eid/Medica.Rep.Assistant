@@ -106,112 +106,26 @@ export function formatDualCurrency(
   return parts.length ? parts.join(' + ') : formatMoney(0, 'IQD', locale);
 }
 
-export function normalizeMapInput(raw?: string): string {
-  if (!raw) return '';
-  const trimmed = raw.trim();
-  const embedded = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
-  if (embedded) return embedded[0].replace(/[),.;\]]+$/, '');
-  if (
-    /^(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/maps|share\.google|(?:www\.|maps\.)?google\.[a-z.]{2,6}\/(?:maps|share\.google))/i.test(
-      trimmed
-    )
-  ) {
-    return `https://${trimmed.replace(/[),.;\]]+$/, '')}`;
-  }
-  return trimmed;
-}
-
-function validLatLngPair(latStr: string, lngStr: string): string | null {
-  const lat = Number(latStr);
-  const lng = Number(lngStr);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
-  return `${latStr},${lngStr}`;
-}
-
-function decodeMapVariants(raw: string): string[] {
-  const unescaped = raw.replace(/&amp;/gi, '&').replace(/&#61;/gi, '=');
-  const out = [unescaped];
-  let curr = unescaped;
-  for (let i = 0; i < 2; i++) {
-    try {
-      const next = decodeURIComponent(curr);
-      if (next === curr) break;
-      out.push(next);
-      curr = next;
-    } catch {
-      break;
-    }
-  }
-  return out;
-}
-
-export function extractExactCoords(raw?: string): string | null {
-  if (!raw) return null;
-  for (const s of decodeMapVariants(raw.trim())) {
-    const mPin = s.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
-    if (mPin) {
-      const p = validLatLngPair(mPin[1], mPin[2]);
-      if (p) return p;
-    }
-    const mEmbed = s.match(/!2d(-?\d{1,3}\.\d+)!3d(-?\d{1,2}\.\d+)/);
-    if (mEmbed) {
-      const p = validLatLngPair(mEmbed[2], mEmbed[1]);
-      if (p) return p;
-    }
-    const mQ = s.match(
-      /[?&](?:q|ll|query|destination|daddr|saddr|viewpoint|markers)=(?:[^&]*?(?:%7C|\|))?(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/i
-    );
-    if (mQ) {
-      const p = validLatLngPair(mQ[1], mQ[2]);
-      if (p) return p;
-    }
-    const mPath = s.match(/\/maps\/(?:search|place|dir)\/(?:[^?#]*\/)?(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/i);
-    if (mPath) {
-      const p = validLatLngPair(mPath[1], mPath[2]);
-      if (p) return p;
-    }
-    const mAt = s.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
-    if (mAt) {
-      const p = validLatLngPair(mAt[1], mAt[2]);
-      if (p) return p;
-    }
-    const mBare = s.match(/^\s*(-?\d{1,2}\.\d+)\s*[,\s]\s*(-?\d{1,3}\.\d+)\s*$/);
-    if (mBare) {
-      const p = validLatLngPair(mBare[1], mBare[2]);
-      if (p) return p;
-    }
-  }
-  return null;
-}
-
-export function isShortMapsUrl(url?: string): boolean {
-  if (!url) return false;
-  const normalized = normalizeMapInput(url);
-  return /^https?:\/\/(?:maps\.app\.goo\.gl|share\.google|(?:goo\.gl|g\.co)\/maps)\//i.test(normalized);
-}
-
-export function isDirectMapValue(raw?: string): boolean {
-  if (!raw) return false;
-  const s = normalizeMapInput(raw);
-  return /^https?:\/\//i.test(s) || !!extractExactCoords(s);
-}
-
-export function getDoctorMapsUrl(doc: Partial<Doctor>, defaultDistrict = ''): string {
-  const coords = doc.coords || extractExactCoords(doc.mapLink);
-  if (coords) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coords)}`;
-  }
-  const normalized = normalizeMapInput(doc.mapLink);
-  if (normalized && /^https?:\/\//i.test(normalized)) {
-    return normalized.replace(/^http:\/\//i, 'https://');
-  }
-  const parts = [doc.name, doc.pharmacy, doc.mainStreet, doc.subStreet, doc.district || defaultDistrict]
-    .map((x) => (x || '').trim())
-    .filter(Boolean);
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(' '))}`;
-}
+export {
+  decodeFullPlusCode,
+  extractCoordsWithMeta,
+  extractExactCoords,
+  extractPlaceQuery,
+  getDoctorMapsUrl,
+  getMapEmbedInfo,
+  isDirectMapValue,
+  isShortMapsUrl,
+  normalizeDigits,
+  normalizeMapInput,
+  parseDmsCoords,
+  parseLatLng,
+  resolveShortMapUrl,
+  type LatLng,
+  type MapEmbedInfo,
+  type MapResolveSource,
+  type ResolveMapResult,
+} from './mapParser';
+import { getDoctorMapsUrl } from './mapParser';
 
 export function getWhatsAppUrl(text: string, phone = ''): string {
   const cleaned = phone.replace(/[^\d]/g, '');
@@ -293,33 +207,6 @@ export function buildDailySummaryText(
   return lines.join('\n');
 }
 
-export async function resolveShortMapUrl(
-  url: string
-): Promise<{ coords?: string; resolvedUrl?: string; error?: string }> {
-  const normalized = normalizeMapInput(url);
-  const direct = extractExactCoords(normalized);
-  if (direct) return { coords: direct, resolvedUrl: normalized };
-  try {
-    const res = await fetch('/api/resolve-map-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: normalized }),
-    });
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      return {
-        error:
-          'خدمة فك الروابط غير مفعّلة على هذه النسخة بعد. حدّث النشر أو ألصق الإحداثيات مباشرة.',
-      };
-    }
-    const data = (await res.json()) as { coords?: string; resolvedUrl?: string; error?: string };
-    if (!res.ok) return { error: data.error || 'تعذر فك الرابط.', resolvedUrl: data.resolvedUrl };
-    return { coords: data.coords, resolvedUrl: data.resolvedUrl };
-  } catch {
-    return { error: 'تأكد من توفر الإنترنت لفك الروابط المختصرة.' };
-  }
-}
-
 export function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   Object.entries(obj).forEach(([k, v]) => {
@@ -362,21 +249,7 @@ export function matchesSmartSearch(parts: (string | undefined | null)[], query: 
   return tokens.every((tok) => hay.includes(tok));
 }
 
-export interface LatLng {
-  lat: number;
-  lng: number;
-}
-
-export function parseLatLng(raw?: string | null): LatLng | null {
-  const coords = extractExactCoords(raw || undefined);
-  if (!coords) return null;
-  const [latStr, lngStr] = coords.split(',');
-  const lat = Number(latStr);
-  const lng = Number(lngStr);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  return { lat, lng };
-}
+import type { LatLng } from './mapParser';
 
 /** Great-circle distance in kilometers (works fully offline) */
 export function haversineKm(a: LatLng, b: LatLng): number {

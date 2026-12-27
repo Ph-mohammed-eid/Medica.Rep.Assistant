@@ -24,6 +24,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import {
   buildDoctorWhatsAppText,
   daysBetween,
+  extractCoordsWithMeta,
   extractExactCoords,
   getDoctorMapsUrl,
   getLocalToday,
@@ -112,6 +113,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [resolving, setResolving] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [coordsPrecision, setCoordsPrecision] = useState<'exact' | 'approx' | null>(null);
 
   const [detailDoc, setDetailDoc] = useState<Doctor | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Doctor | null>(null);
@@ -257,42 +259,82 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
     );
   };
 
-  const handleResolveLink = async () => {
-    const raw = normalizeMapInput(form.mapLink);
-    if (!raw) {
-      showToast(isEn ? 'Paste a Google Maps link first.' : 'ألصق رابط خرائط كوكل أولاً.');
+  const runResolveValue = async (rawInput: string, silentIfUnchanged = false) => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      if (!silentIfUnchanged) {
+        showToast(isEn ? 'Paste a Google Maps link first.' : 'ألصق رابط خرائط كوكل أولاً.');
+      }
       return;
     }
-    const direct = extractExactCoords(raw);
+    const normalized = normalizeMapInput(trimmed);
+    const direct = extractCoordsWithMeta(trimmed);
     if (direct) {
-      setForm((prev) => ({ ...prev, coords: direct, mapLink: raw }));
-      showToast(isEn ? 'Coordinates extracted.' : `تم استخراج الإحداثيات: ${direct}`);
-      return;
-    }
-    if (!isOnline) {
+      setForm((prev) => ({
+        ...prev,
+        coords: direct.coords,
+        mapLink: /^https?:\/\//i.test(normalized) ? normalized : prev.mapLink || trimmed,
+      }));
+      setCoordsPrecision('exact');
+      const srcLabel =
+        direct.source === 'dms'
+          ? 'DMS'
+          : direct.source === 'pluscode'
+            ? 'Plus Code'
+            : 'GPS';
       showToast(
         isEn
-          ? 'Internet needed to expand short links.'
-          : 'يلزم توفر الإنترنت لفك الروابط المختصرة.'
+          ? `Coordinates extracted (${srcLabel}): ${direct.coords}`
+          : `تم استخراج الإحداثيات الدقيقة (${srcLabel}): ${direct.coords}`
       );
       return;
     }
+    if (!isOnline) {
+      if (!silentIfUnchanged) {
+        showToast(
+          isEn
+            ? 'Internet needed to expand short links.'
+            : 'يلزم توفر الإنترنت لفك الروابط المختصرة.'
+        );
+      }
+      return;
+    }
+    const hint = [form.pharmacy, form.mainStreet, form.district].filter(Boolean).join(' ');
     setResolving(true);
-    const res = await resolveShortMapUrl(raw);
+    const res = await resolveShortMapUrl(trimmed, hint);
     setResolving(false);
     if (res.coords) {
       setForm((prev) => ({
         ...prev,
         coords: res.coords || prev.coords,
-        mapLink: res.resolvedUrl || raw,
+        mapLink: res.resolvedUrl || normalized || prev.mapLink,
       }));
-      showToast(isEn ? 'Short link resolved.' : `تم فك الرابط وحفظ الإحداثيات: ${res.coords}`);
+      setCoordsPrecision(res.precision || 'exact');
+      if (res.precision === 'approx') {
+        showToast(
+          isEn
+            ? `Approximate location found: ${res.coords}`
+            : `تم العثور على موقع تقريبي (${res.coords}) — يُرجى مراجعة الدبوس على الخريطة.`
+        );
+      } else {
+        showToast(
+          isEn
+            ? `Exact location resolved: ${res.coords}`
+            : `تم فك الرابط وحفظ خط الطول والعرض بدقة: ${res.coords}`
+        );
+      }
     } else {
       if (res.resolvedUrl && /^https?:\/\//i.test(res.resolvedUrl)) {
-        setForm((prev) => ({ ...prev, mapLink: res.resolvedUrl || raw }));
+        setForm((prev) => ({ ...prev, mapLink: res.resolvedUrl || normalized }));
       }
-      showToast(res.error || (isEn ? 'Could not resolve link.' : 'تعذر فك الرابط المختصر.'));
+      if (!silentIfUnchanged) {
+        showToast(res.error || (isEn ? 'Could not resolve link.' : 'تعذر فك الرابط المختصر.'));
+      }
     }
+  };
+
+  const handleResolveLink = async () => {
+    await runResolveValue(form.mapLink, false);
   };
 
   const handleSaveDoctor = (e: React.FormEvent) => {
@@ -1086,8 +1128,29 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                 type="text"
                 dir="ltr"
                 value={form.mapLink}
-                onChange={(e) => setForm({ ...form, mapLink: e.target.value })}
-                placeholder="https://maps.app.goo.gl/...  or  33.3406,44.4009"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const direct = extractExactCoords(val);
+                  setForm((prev) => ({
+                    ...prev,
+                    mapLink: val,
+                    coords: direct || prev.coords,
+                  }));
+                  if (direct) setCoordsPrecision('exact');
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  if (!pasted?.trim()) return;
+                  const direct = extractExactCoords(pasted);
+                  if (direct) {
+                    setCoordsPrecision('exact');
+                  } else if (isShortMapsUrl(pasted) && isOnline) {
+                    window.setTimeout(() => {
+                      void runResolveValue(pasted, true);
+                    }, 80);
+                  }
+                }}
+                placeholder="https://maps.app.goo.gl/... | 33.3406,44.4009 | 33°20'N 44°24'E | Plus Code"
                 className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-left"
               />
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1144,8 +1207,15 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   </a>
                 )}
                 {form.coords && (
-                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
-                    ✓ {form.coords}
+                  <span
+                    className={`text-xs font-mono ${
+                      coordsPrecision === 'approx'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {coordsPrecision === 'approx' ? '≈ ' : '✓ '}
+                    {form.coords}
                   </span>
                 )}
               </div>

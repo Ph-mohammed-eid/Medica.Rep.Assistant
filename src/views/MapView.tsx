@@ -21,6 +21,7 @@ import {
   formatDistanceKm,
   getDoctorMapsUrl,
   getLocalToday,
+  getMapEmbedInfo,
   getWhatsAppUrl,
   haversineKm,
   isDirectMapValue,
@@ -195,18 +196,23 @@ export const MapView: React.FC<MapViewProps> = ({
   }, [matched]);
 
   const handleResolveShort = async (doc: Doctor) => {
-    const cleaned = normalizeMapInput(doc.mapLink);
-    if (!cleaned) return;
+    const raw = (doc.mapLink || '').trim();
+    if (!raw) return;
+    const hint = [doc.pharmacy, doc.mainStreet, doc.district].filter(Boolean).join(' ');
     setResolving(true);
-    const res = await resolveShortMapUrl(cleaned);
+    const res = await resolveShortMapUrl(raw, hint);
     setResolving(false);
     if (res.coords) {
       upsertDoctor({
         ...doc,
         coords: res.coords,
-        mapLink: res.resolvedUrl || cleaned,
+        mapLink: res.resolvedUrl || normalizeMapInput(raw),
       });
-      showToast(`تم فك الرابط وتثبيت الموقع: ${res.coords}`);
+      showToast(
+        res.precision === 'approx'
+          ? `تم تحديد موقع تقريبي (${res.coords}) — يُرجى التحقق من الدبوس على الخريطة.`
+          : `تم استخراج خط الطول والعرض بدقة: ${res.coords}`
+      );
     } else {
       if (res.resolvedUrl && res.resolvedUrl !== doc.mapLink) {
         upsertDoctor({
@@ -223,8 +229,8 @@ export const MapView: React.FC<MapViewProps> = ({
     if (!extracted) {
       showToast(
         isEn
-          ? 'Enter valid coordinates like 33.3406,44.4009 or paste a full Maps link.'
-          : 'أدخل إحداثيات صحيحة مثل 33.3406,44.4009 أو رابط خرائط كامل.'
+          ? 'Enter coordinates (33.3406,44.4009), DMS, Plus Code, or a full Maps link.'
+          : 'أدخل إحداثيات (33.3406,44.4009)، أو DMS، أو Plus Code، أو رابط خرائط كامل.'
       );
       return;
     }
@@ -233,7 +239,7 @@ export const MapView: React.FC<MapViewProps> = ({
       coords: extracted,
       mapLink: doc.mapLink || `https://www.google.com/maps?q=${extracted}`,
     });
-    showToast(isEn ? 'Coordinates saved.' : 'تم حفظ إحداثيات الطبيب بنجاح.');
+    showToast(isEn ? 'Coordinates saved.' : 'تم حفظ إحداثيات الطبيب بدقة.');
   };
 
   const handlePinMyGps = (doc: Doctor) => {
@@ -256,9 +262,8 @@ export const MapView: React.FC<MapViewProps> = ({
     );
   };
 
-  const embedSrc = selectedCoords
-    ? `https://maps.google.com/maps?q=${encodeURIComponent(selectedCoords)}&z=${zoom}&t=${mapType}&output=embed`
-    : null;
+  const embedInfo = getMapEmbedInfo(selectedDoctor, zoom, mapType, data.settings.defaultDistrict);
+  const embedSrc = embedInfo.src;
 
   return (
     <div className="space-y-4">
@@ -542,41 +547,89 @@ export const MapView: React.FC<MapViewProps> = ({
                   </a>
                 </div>
               ) : embedSrc ? (
-                <div className="relative bg-slate-100 dark:bg-slate-800">
-                  <iframe
-                    key={`${selectedCoords}-${zoom}-${mapType}`}
-                    title={selectedDoctor.name}
-                    src={embedSrc}
-                    className="w-full h-[360px] sm:h-[440px] border-0"
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                  />
-                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-md">
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.min(20, z + 1))}
-                      className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                      aria-label="Zoom in"
-                    >
-                      <ZoomIn className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setZoom((z) => Math.max(8, z - 1))}
-                      className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                      aria-label="Zoom out"
-                    >
-                      <ZoomOut className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMapType((t) => (t === 'm' ? 'k' : 'm'))}
-                      className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                      title={mapType === 'm' ? 'قمر صناعي' : 'خريطة عادية'}
-                      aria-label="Toggle layer"
-                    >
-                      <Layers className="w-4 h-4" />
-                    </button>
+                <div className="flex flex-col">
+                  {embedInfo.mode !== 'exact' && (
+                    <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-amber-900 dark:text-amber-200">
+                        {isEn
+                          ? `Showing by ${embedInfo.mode === 'query' ? 'link name' : 'address'} — extract exact coordinates for routing & distance.`
+                          : 'معروض داخل الخريطة حسب الاسم — فك الرابط أو ثبّت GPS لحفظ خط الطول والعرض الدقيق.'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {selectedDoctor.mapLink && (
+                          <button
+                            type="button"
+                            disabled={resolving}
+                            onClick={() => void handleResolveShort(selectedDoctor)}
+                            className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white font-semibold disabled:opacity-60"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>
+                              {resolving
+                                ? isEn
+                                  ? 'Resolving...'
+                                  : 'جاري الفك...'
+                                : isEn
+                                  ? 'Extract coords'
+                                  : 'استخراج الإحداثيات'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handlePinMyGps(selectedDoctor)}
+                          className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border border-amber-400/70 dark:border-amber-700 bg-white dark:bg-slate-900 font-semibold"
+                        >
+                          <LocateFixed className="w-3.5 h-3.5 text-teal-700" />
+                          <span>GPS</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="relative bg-slate-100 dark:bg-slate-800">
+                    <iframe
+                      key={`${embedInfo.queryLabel}-${zoom}-${mapType}`}
+                      title={selectedDoctor.name}
+                      src={embedSrc}
+                      className="w-full h-[360px] sm:h-[440px] border-0"
+                      loading="lazy"
+                      referrerPolicy="no-referrer-when-downgrade"
+                    />
+                    {selectedCoords && (
+                      <span
+                        dir="ltr"
+                        className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 shadow-sm"
+                      >
+                        {selectedCoords}
+                      </span>
+                    )}
+                    <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-md">
+                      <button
+                        type="button"
+                        onClick={() => setZoom((z) => Math.min(20, z + 1))}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                        aria-label="Zoom in"
+                      >
+                        <ZoomIn className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoom((z) => Math.max(8, z - 1))}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                        aria-label="Zoom out"
+                      >
+                        <ZoomOut className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapType((t) => (t === 'm' ? 'k' : 'm'))}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                        title={mapType === 'm' ? 'قمر صناعي' : 'خريطة عادية'}
+                        aria-label="Toggle layer"
+                      >
+                        <Layers className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : (
