@@ -8,6 +8,7 @@ import {
   formatMoney,
   getDoctorMapsUrl,
   getLocalToday,
+  matchesSmartSearch,
   offsetLocalDays,
   sumOrdersByCurrency,
 } from '../lib/utils';
@@ -207,13 +208,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
     return list;
   }, [data.products, unpaidOrders, data.settings, today, loc, isEn]);
 
-  const filteredNeverVisited = neverVisitedDocs.filter((d) => {
-    const q = nvSearch.trim().toLowerCase();
-    if (!q) return true;
-    return `${d.name} ${d.specialty || ''} ${d.pharmacy || ''} ${d.region || ''} ${d.lastNote || ''}`
-      .toLowerCase()
-      .includes(q);
-  });
+  const filteredNeverVisited = neverVisitedDocs.filter((d) =>
+    matchesSmartSearch(
+      [d.name, d.specialty, d.pharmacy, d.region, d.lastNote],
+      nvSearch
+    )
+  );
 
   return (
     <div className="space-y-5">

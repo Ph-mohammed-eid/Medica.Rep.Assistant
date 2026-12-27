@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, MessageCircle, Printer, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, MessageCircle, Printer, Search, Trash2 } from 'lucide-react';
 import type { BonusType, Currency, Order } from '../types';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
@@ -10,6 +10,7 @@ import {
   getLocalToday,
   getWhatsAppUrl,
   makeId,
+  matchesSmartSearch,
   offsetLocalDays,
   sumOrdersByCurrency,
 } from '../lib/utils';
@@ -44,6 +45,8 @@ export const OrdersView: React.FC = () => {
 
   const [printOpen, setPrintOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'overdue' | 'paid'>('all');
 
   const calc = useMemo(
     () =>
@@ -65,6 +68,42 @@ export const OrdersView: React.FC = () => {
     () => sumOrdersByCurrency(data.orders.filter((o) => o.status !== 'مدفوعة')),
     [data.orders]
   );
+
+  const getDueDeltaDays = (dueStr: string): number => {
+    const t0 = new Date(`${today}T00:00:00`).getTime();
+    const t1 = new Date(`${dueStr}T00:00:00`).getTime();
+    if (Number.isNaN(t1)) return 9999;
+    return Math.round((t1 - t0) / 86400000);
+  };
+
+  const pharmacyDebts = useMemo(() => {
+    const map = new Map<string, { pharmacy: string; count: number; IQD: number; USD: number; overdueCount: number }>();
+    data.orders.forEach((o) => {
+      if (o.status === 'مدفوعة') return;
+      const key = o.pharmacy.trim();
+      const entry = map.get(key) || { pharmacy: key, count: 0, IQD: 0, USD: 0, overdueCount: 0 };
+      const m = calcOrderMath(o);
+      entry.count += 1;
+      if (o.currency === 'USD') entry.USD += m.total;
+      else entry.IQD += m.total;
+      if (getDueDeltaDays(o.due) < 0) entry.overdueCount += 1;
+      map.set(key, entry);
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.overdueCount - a.overdueCount || b.IQD + b.USD * 1500 - (a.IQD + a.USD * 1500)
+    );
+  }, [data.orders, today]);
+
+  const filteredOrders = useMemo(() => {
+    return data.orders.filter((o) => {
+      const isPaid = o.status === 'مدفوعة';
+      if (statusFilter === 'paid' && !isPaid) return false;
+      if (statusFilter === 'pending' && isPaid) return false;
+      if (statusFilter === 'overdue' && (isPaid || getDueDeltaDays(o.due) >= 0)) return false;
+      if (!orderSearch.trim()) return true;
+      return matchesSmartSearch([o.pharmacy, o.product, o.notes, o.due, o.status], orderSearch);
+    });
+  }, [data.orders, statusFilter, orderSearch, today]);
 
   const calcQuoteText = useMemo(
     () =>
@@ -407,11 +446,60 @@ export const OrdersView: React.FC = () => {
         </form>
       </section>
 
+      {/* Pharmacy Debt Summary */}
+      {pharmacyDebts.length > 0 && (
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Pending Balances by Pharmacy' : 'متابعة الديون حسب الصيدلية'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                {isEn ? 'Total unpaid' : 'إجمالي الآجل'}: {formatDualCurrency(unpaidTotals, loc)}
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-rose-700 dark:text-rose-400 tabular-nums">
+              {pharmacyDebts.reduce((s, p) => s + p.overdueCount, 0)}{' '}
+              {isEn ? 'overdue' : 'متأخرة'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {pharmacyDebts.map((item) => (
+              <div
+                key={item.pharmacy}
+                className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                  item.overdueCount > 0
+                    ? 'border-rose-300 dark:border-rose-800/70 bg-rose-50/40 dark:bg-rose-950/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {item.pharmacy}
+                  </p>
+                  <p className="text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    {item.count} {isEn ? 'orders' : 'طلبية'}
+                    {item.overdueCount > 0
+                      ? isEn
+                        ? ` · ${item.overdueCount} overdue`
+                        : ` · ${item.overdueCount} متأخرة`
+                      : ''}
+                  </p>
+                </div>
+                <strong className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-left shrink-0">
+                  {formatDualCurrency({ IQD: item.IQD, USD: item.USD }, loc)}
+                </strong>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Orders Log */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            {isEn ? 'Orders Log' : 'سجل الطلبيات'} ({data.orders.length})
+            {isEn ? 'Orders Log' : 'سجل الطلبيات'} ({filteredOrders.length})
           </h2>
           <div className="flex items-center gap-2">
             <button
@@ -472,9 +560,38 @@ export const OrdersView: React.FC = () => {
           </div>
         </div>
 
-        {data.orders.length === 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <div className="relative sm:col-span-7">
+            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
+            <input
+              type="search"
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+              placeholder={isEn ? 'Search pharmacy or product...' : 'بحث ذكي عن صيدلية أو صنف...'}
+              className="w-full min-h-[42px] pr-9 pl-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            className="sm:col-span-5 min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+          >
+            <option value="all">{isEn ? 'All statuses' : 'جميع الطلبيات'}</option>
+            <option value="pending">{isEn ? 'Pending only' : 'الآجلة فقط'}</option>
+            <option value="overdue">{isEn ? 'Overdue only' : 'المتأخرة عن الاستحقاق'}</option>
+            <option value="paid">{isEn ? 'Paid only' : 'المدفوعة فقط'}</option>
+          </select>
+        </div>
+
+        {filteredOrders.length === 0 ? (
           <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-            {isEn ? 'No orders recorded yet.' : 'لا توجد طلبيات مسجلة بعد.'}
+            {data.orders.length === 0
+              ? isEn
+                ? 'No orders recorded yet.'
+                : 'لا توجد طلبيات مسجلة بعد.'
+              : isEn
+                ? 'No matching orders.'
+                : 'لا توجد طلبيات مطابقة للبحث.'}
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -492,11 +609,23 @@ export const OrdersView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.orders.map((o) => {
+                {filteredOrders.map((o) => {
                   const m = calcOrderMath(o);
                   const isPaid = o.status === 'مدفوعة';
+                  const deltaDays = getDueDeltaDays(o.due);
+                  const isOverdue = !isPaid && deltaDays < 0;
+                  const isDueSoon = !isPaid && deltaDays >= 0 && deltaDays <= 3;
                   return (
-                    <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                    <tr
+                      key={o.id}
+                      className={
+                        isOverdue
+                          ? 'bg-rose-50/40 dark:bg-rose-950/15'
+                          : isDueSoon
+                            ? 'bg-amber-50/40 dark:bg-amber-950/15'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                      }
+                    >
                       <td className="p-3 font-semibold text-slate-900 dark:text-slate-100">
                         {o.pharmacy}
                       </td>
@@ -515,20 +644,56 @@ export const OrdersView: React.FC = () => {
                       <td className="p-3 font-mono font-semibold tabular-nums whitespace-nowrap">
                         {formatMoney(m.total, o.currency, loc)}
                       </td>
-                      <td className="p-3 font-mono tabular-nums whitespace-nowrap">{o.due}</td>
+                      <td className="p-3 font-mono tabular-nums whitespace-nowrap">
+                        <span>{o.due}</span>
+                        {isOverdue && (
+                          <span className="block text-[10px] font-sans font-semibold text-rose-700 dark:text-rose-400">
+                            {isEn ? `${Math.abs(deltaDays)}d overdue` : `متأخرة ${Math.abs(deltaDays)} يوم`}
+                          </span>
+                        )}
+                        {isDueSoon && (
+                          <span className="block text-[10px] font-sans font-semibold text-amber-700 dark:text-amber-400">
+                            {deltaDays === 0
+                              ? isEn
+                                ? 'Due today'
+                                : 'مستحقة اليوم'
+                              : isEn
+                                ? `In ${deltaDays}d`
+                                : `بعد ${deltaDays} يوم`}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3">
                         <button
                           type="button"
-                          onClick={() =>
-                            upsertOrder({ ...o, status: isPaid ? 'آجل' : 'مدفوعة' })
-                          }
-                          className={`text-xs font-semibold hover:underline whitespace-nowrap ${
+                          onClick={() => {
+                            upsertOrder({ ...o, status: isPaid ? 'آجل' : 'مدفوعة' });
+                            showToast(
+                              isPaid
+                                ? isEn
+                                  ? 'Marked pending.'
+                                  : 'تم إرجاع الطلبية إلى آجل.'
+                                : isEn
+                                  ? 'Marked paid.'
+                                  : 'تم تسديد الطلبية بنجاح.'
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                             isPaid
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-amber-700 dark:text-amber-400'
+                              ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40'
+                              : 'text-white bg-teal-700 hover:bg-teal-800'
                           }`}
                         >
-                          {isPaid ? (isEn ? 'Paid' : 'مدفوعة') : isEn ? 'Pending' : 'آجل'}
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {isPaid
+                              ? isEn
+                                ? 'Paid'
+                                : 'مدفوعة'
+                              : isEn
+                                ? 'Mark paid'
+                                : 'تسديد'}
+                          </span>
                         </button>
                       </td>
                       <td className="p-3">

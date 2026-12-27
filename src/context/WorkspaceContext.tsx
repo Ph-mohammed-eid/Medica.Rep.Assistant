@@ -81,6 +81,60 @@ function mergeById<T extends { id: string }>(local: T[], remote: T[]): T[] {
   return Array.from(map.values());
 }
 
+function buildTombstoneMap(trash: TrashItem[], type: TrashType): Map<string, number> {
+  const map = new Map<string, number>();
+  trash.forEach((t) => {
+    if (t.type !== type) return;
+    const origId = typeof t.payload?.id === 'string' ? t.payload.id : '';
+    if (!origId) return;
+    const prev = map.get(origId) || 0;
+    if (t.deletedAt > prev) map.set(origId, t.deletedAt);
+  });
+  return map;
+}
+
+function mergeByFreshness<T extends { id: string; updatedAtMs?: number }>(
+  local: T[],
+  remote: T[],
+  tombstones: Map<string, number>
+): { merged: T[]; toPush: T[]; toDeleteRemote: string[] } {
+  const map = new Map<string, T>();
+  const toPush: T[] = [];
+  const toDeleteRemote: string[] = [];
+
+  remote.forEach((item) => {
+    if (!item?.id) return;
+    const delAt = tombstones.get(item.id) || 0;
+    const remTs = Number(item.updatedAtMs || 0);
+    if (delAt > 0 && delAt >= remTs) {
+      toDeleteRemote.push(item.id);
+      return;
+    }
+    map.set(item.id, item);
+  });
+
+  local.forEach((item) => {
+    if (!item?.id) return;
+    const delAt = tombstones.get(item.id) || 0;
+    const locTs = Number(item.updatedAtMs || 0);
+    if (delAt > 0 && delAt >= locTs) return;
+
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      toPush.push(item);
+      return;
+    }
+    const remTs = Number(existing.updatedAtMs || 0);
+    if (locTs > remTs) {
+      map.set(item.id, item);
+      toPush.push(item);
+    }
+  });
+
+  return { merged: Array.from(map.values()), toPush, toDeleteRemote };
+}
+
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [data, setData] = useState<WorkspaceData>(() => createInitialWorkspace());
   const [ready, setReady] = useState(false);
@@ -189,15 +243,47 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           return;
         }
 
-        // Smart non-destructive merge: keep cloud records + add any new local records
+        // Smart conflict-safe merge: pick newer updatedAtMs and honor trash tombstones across devices
+        const mergedTrash = mergeById(current.trash, remote.trash || []);
+        const docMerge = mergeByFreshness(
+          current.doctors,
+          remote.doctors || [],
+          buildTombstoneMap(mergedTrash, 'doctor')
+        );
+        const prodMerge = mergeByFreshness(
+          current.products,
+          remote.products || [],
+          buildTombstoneMap(mergedTrash, 'product')
+        );
+        const planMerge = mergeByFreshness(
+          current.planEntries,
+          remote.planEntries || [],
+          buildTombstoneMap(mergedTrash, 'plan')
+        );
+        const visitMerge = mergeByFreshness(
+          current.visits,
+          remote.visits || [],
+          buildTombstoneMap(mergedTrash, 'visit')
+        );
+        const orderMerge = mergeByFreshness(
+          current.orders,
+          remote.orders || [],
+          buildTombstoneMap(mergedTrash, 'order')
+        );
+        const libMerge = mergeByFreshness(
+          current.library,
+          remote.library || [],
+          buildTombstoneMap(mergedTrash, 'library')
+        );
+
         const merged: WorkspaceData = {
-          doctors: mergeById(current.doctors, remote.doctors || []),
-          products: mergeById(current.products, remote.products || []),
-          planEntries: mergeById(current.planEntries, remote.planEntries || []),
-          visits: mergeById(current.visits, remote.visits || []),
-          orders: mergeById(current.orders, remote.orders || []),
-          library: mergeById(current.library, remote.library || []),
-          trash: mergeById(current.trash, remote.trash || []),
+          doctors: docMerge.merged,
+          products: prodMerge.merged,
+          planEntries: planMerge.merged,
+          visits: visitMerge.merged,
+          orders: orderMerge.merged,
+          library: libMerge.merged,
+          trash: mergedTrash,
           colorOptions:
             remote.colorOptions && remote.colorOptions.length
               ? remote.colorOptions
@@ -211,25 +297,28 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           settings: remote.settings ? { ...current.settings, ...remote.settings } : current.settings,
         };
 
-        // Push only local-only items missing in cloud
-        const diff = <T extends { id: string }>(local: T[], rem: T[] = []) => {
-          const ids = new Set(rem.map((x) => x.id));
-          return local.filter((x) => !ids.has(x.id));
-        };
+        const remTrashIds = new Set((remote.trash || []).map((x) => x.id));
+        const newTrashToPush = current.trash.filter((x) => !remTrashIds.has(x.id));
 
         await Promise.all([
-          pushBatchToCloud(u.uid, 'doctors', diff(current.doctors, remote.doctors)),
-          pushBatchToCloud(u.uid, 'products', diff(current.products, remote.products)),
-          pushBatchToCloud(u.uid, 'planEntries', diff(current.planEntries, remote.planEntries)),
-          pushBatchToCloud(u.uid, 'visits', diff(current.visits, remote.visits)),
-          pushBatchToCloud(u.uid, 'orders', diff(current.orders, remote.orders)),
-          pushBatchToCloud(u.uid, 'library', diff(current.library, remote.library)),
-          pushBatchToCloud(u.uid, 'trash', diff(current.trash, remote.trash)),
+          pushBatchToCloud(u.uid, 'doctors', docMerge.toPush),
+          pushBatchToCloud(u.uid, 'products', prodMerge.toPush),
+          pushBatchToCloud(u.uid, 'planEntries', planMerge.toPush),
+          pushBatchToCloud(u.uid, 'visits', visitMerge.toPush),
+          pushBatchToCloud(u.uid, 'orders', orderMerge.toPush),
+          pushBatchToCloud(u.uid, 'library', libMerge.toPush),
+          pushBatchToCloud(u.uid, 'trash', newTrashToPush),
+          ...docMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'doctors', id)),
+          ...prodMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'products', id)),
+          ...planMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'planEntries', id)),
+          ...visitMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'visits', id)),
+          ...orderMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'orders', id)),
+          ...libMerge.toDeleteRemote.map((id) => deleteCloudItem(u.uid, 'library', id)),
         ]);
 
         setData(merged);
         setSyncStatus('synced');
-        if (!silent) showToast('تمت مزامنة بياناتك مع السحابة.');
+        if (!silent) showToast('تمت مزامنة بياناتك وحل أي تعارض تلقائياً.');
       } catch (err) {
         console.error('Sync failed:', err);
         setSyncStatus('error');
@@ -331,14 +420,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // --- CRUD Actions ---
   const upsertDoctor = useCallback(
     (docItem: Doctor) => {
+      const stamped: Doctor = { ...docItem, updatedAtMs: Date.now() };
       setData((prev) => {
-        const exists = prev.doctors.some((d) => d.id === docItem.id);
+        const exists = prev.doctors.some((d) => d.id === stamped.id);
         const doctors = exists
-          ? prev.doctors.map((d) => (d.id === docItem.id ? docItem : d))
-          : [docItem, ...prev.doctors];
+          ? prev.doctors.map((d) => (d.id === stamped.id ? stamped : d))
+          : [stamped, ...prev.doctors];
         return { ...prev, doctors };
       });
-      cloudSave('doctors', docItem);
+      cloudSave('doctors', stamped);
     },
     [cloudSave]
   );
@@ -431,14 +521,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const upsertProduct = useCallback(
     (prod: Product) => {
+      const stamped: Product = { ...prod, updatedAtMs: Date.now() };
       setData((prev) => {
-        const exists = prev.products.some((p) => p.id === prod.id);
+        const exists = prev.products.some((p) => p.id === stamped.id);
         const products = exists
-          ? prev.products.map((p) => (p.id === prod.id ? prod : p))
-          : [...prev.products, prod];
+          ? prev.products.map((p) => (p.id === stamped.id ? stamped : p))
+          : [...prev.products, stamped];
         return { ...prev, products };
       });
-      cloudSave('products', prod);
+      cloudSave('products', stamped);
     },
     [cloudSave]
   );
@@ -461,14 +552,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const upsertPlanEntry = useCallback(
     (entry: PlanEntry) => {
+      const stamped: PlanEntry = { ...entry, updatedAtMs: Date.now() };
       setData((prev) => {
-        const exists = prev.planEntries.some((p) => p.id === entry.id);
+        const exists = prev.planEntries.some((p) => p.id === stamped.id);
         const planEntries = exists
-          ? prev.planEntries.map((p) => (p.id === entry.id ? entry : p))
-          : [entry, ...prev.planEntries];
+          ? prev.planEntries.map((p) => (p.id === stamped.id ? stamped : p))
+          : [stamped, ...prev.planEntries];
         return { ...prev, planEntries };
       });
-      cloudSave('planEntries', entry);
+      cloudSave('planEntries', stamped);
     },
     [cloudSave]
   );
@@ -491,16 +583,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const addVisit = useCallback(
     (visit: Visit) => {
+      const now = Date.now();
+      const stampedVisit: Visit = { ...visit, updatedAtMs: now };
       let updatedDoc: Doctor | null = null;
       let updatedProd: Product | null = null;
       setData((prev) => {
         const doctors = prev.doctors.map((d) => {
-          if (d.id === visit.doctorId || d.name === visit.doctor) {
+          if (d.id === stampedVisit.doctorId || d.name === stampedVisit.doctor) {
             const nextDoc: Doctor = {
               ...d,
-              lastVisit: visit.date,
+              lastVisit: stampedVisit.date,
               visits: Number(d.visits || 0) + 1,
-              lastNote: visit.notes?.trim() ? visit.notes.trim() : d.lastNote,
+              lastNote: stampedVisit.notes?.trim() ? stampedVisit.notes.trim() : d.lastNote,
+              updatedAtMs: now,
             };
             updatedDoc = nextDoc;
             return nextDoc;
@@ -509,10 +604,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
 
         const products = prev.products.map((p) => {
-          if (p.name === visit.product && visit.samples > 0) {
+          if (p.name === stampedVisit.product && stampedVisit.samples > 0) {
             const nextProd: Product = {
               ...p,
-              stock: Math.max(0, Number(p.stock || 0) - visit.samples),
+              stock: Math.max(0, Number(p.stock || 0) - stampedVisit.samples),
+              updatedAtMs: now,
             };
             updatedProd = nextProd;
             return nextProd;
@@ -522,13 +618,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         return {
           ...prev,
-          visits: [visit, ...prev.visits],
+          visits: [stampedVisit, ...prev.visits],
           doctors,
           products,
         };
       });
 
-      cloudSave('visits', visit);
+      cloudSave('visits', stampedVisit);
       if (updatedDoc) cloudSave('doctors', updatedDoc);
       if (updatedProd) cloudSave('products', updatedProd);
     },
@@ -540,6 +636,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const target = dataRef.current.visits.find((v) => v.id === id);
       if (!target) return;
       const tr = makeTrashEntry('visit', `${target.doctor} (${target.date})`, target);
+      const now = Date.now();
       let updatedProd: Product | null = null;
       setData((prev) => {
         const products =
@@ -549,6 +646,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   const nextProd: Product = {
                     ...p,
                     stock: Number(p.stock || 0) + target.samples,
+                    updatedAtMs: now,
                   };
                   updatedProd = nextProd;
                   return nextProd;
@@ -572,14 +670,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const upsertOrder = useCallback(
     (order: Order) => {
+      const stamped: Order = { ...order, updatedAtMs: Date.now() };
       setData((prev) => {
-        const exists = prev.orders.some((o) => o.id === order.id);
+        const exists = prev.orders.some((o) => o.id === stamped.id);
         const orders = exists
-          ? prev.orders.map((o) => (o.id === order.id ? order : o))
-          : [order, ...prev.orders];
+          ? prev.orders.map((o) => (o.id === stamped.id ? stamped : o))
+          : [stamped, ...prev.orders];
         return { ...prev, orders };
       });
-      cloudSave('orders', order);
+      cloudSave('orders', stamped);
     },
     [cloudSave]
   );
@@ -602,14 +701,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const upsertLibraryCard = useCallback(
     (card: LibraryCard) => {
+      const stamped: LibraryCard = { ...card, updatedAtMs: Date.now() };
       setData((prev) => {
-        const exists = prev.library.some((c) => c.id === card.id);
+        const exists = prev.library.some((c) => c.id === stamped.id);
         const library = exists
-          ? prev.library.map((c) => (c.id === card.id ? card : c))
-          : [card, ...prev.library];
+          ? prev.library.map((c) => (c.id === stamped.id ? stamped : c))
+          : [stamped, ...prev.library];
         return { ...prev, library };
       });
-      cloudSave('library', card);
+      cloudSave('library', stamped);
     },
     [cloudSave]
   );
@@ -636,18 +736,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!item || !item.payload) return;
       const p = item.payload as { id?: string };
       const restoredId = p.id || makeId(item.type);
+      const now = Date.now();
 
       setData((prev) => {
         const next: WorkspaceData = {
           ...prev,
           trash: prev.trash.filter((t) => t.id !== trashId),
         };
-        if (item.type === 'doctor') next.doctors = [{ ...(item.payload as unknown as Doctor), id: restoredId }, ...prev.doctors];
-        else if (item.type === 'visit') next.visits = [{ ...(item.payload as unknown as Visit), id: restoredId }, ...prev.visits];
-        else if (item.type === 'order') next.orders = [{ ...(item.payload as unknown as Order), id: restoredId }, ...prev.orders];
-        else if (item.type === 'plan') next.planEntries = [{ ...(item.payload as unknown as PlanEntry), id: restoredId }, ...prev.planEntries];
-        else if (item.type === 'product') next.products = [...prev.products, { ...(item.payload as unknown as Product), id: restoredId }];
-        else if (item.type === 'library') next.library = [{ ...(item.payload as unknown as LibraryCard), id: restoredId }, ...prev.library];
+        if (item.type === 'doctor') next.doctors = [{ ...(item.payload as unknown as Doctor), id: restoredId, updatedAtMs: now }, ...prev.doctors];
+        else if (item.type === 'visit') next.visits = [{ ...(item.payload as unknown as Visit), id: restoredId, updatedAtMs: now }, ...prev.visits];
+        else if (item.type === 'order') next.orders = [{ ...(item.payload as unknown as Order), id: restoredId, updatedAtMs: now }, ...prev.orders];
+        else if (item.type === 'plan') next.planEntries = [{ ...(item.payload as unknown as PlanEntry), id: restoredId, updatedAtMs: now }, ...prev.planEntries];
+        else if (item.type === 'product') next.products = [...prev.products, { ...(item.payload as unknown as Product), id: restoredId, updatedAtMs: now }];
+        else if (item.type === 'library') next.library = [{ ...(item.payload as unknown as LibraryCard), id: restoredId, updatedAtMs: now }, ...prev.library];
         return next;
       });
 

@@ -42,6 +42,7 @@ export interface Doctor {
   lastNote?: string;
   lastVisit?: string;
   visits: number;
+  updatedAtMs?: number;
 }
 
 export interface Product {
@@ -59,6 +60,7 @@ export interface Product {
   dealCurrency: Currency;
   expiry?: string;
   baseSold?: number;
+  updatedAtMs?: number;
 }
 
 export interface PlanEntry {
@@ -72,6 +74,7 @@ export interface PlanEntry {
   samples?: number;
   note?: string;
   done: boolean;
+  updatedAtMs?: number;
 }
 
 export interface Visit {
@@ -86,6 +89,7 @@ export interface Visit {
   samples: number;
   units: number;
   notes?: string;
+  updatedAtMs?: number;
 }
 
 export interface Order {
@@ -101,6 +105,7 @@ export interface Order {
   due: string;
   status: OrderStatus;
   notes?: string;
+  updatedAtMs?: number;
 }
 
 export interface LibraryCard {
@@ -110,6 +115,7 @@ export interface LibraryCard {
   key?: string;
   inter?: string;
   pdf?: string;
+  updatedAtMs?: number;
 }
 
 export interface TrashItem {

@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FileSpreadsheet, MessageCircle, Mic, MicOff, Printer, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, MessageCircle, Mic, MicOff, Printer, Search, Trash2 } from 'lucide-react';
 import type { Doctor } from '../types';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { buildVisitWhatsAppText, getLocalToday, getWhatsAppUrl, makeId } from '../lib/utils';
+import {
+  buildVisitWhatsAppText,
+  getLocalToday,
+  getWhatsAppUrl,
+  makeId,
+  matchesSmartSearch,
+} from '../lib/utils';
 import { exportToExcel } from '../lib/excelAndPdf';
 import { PrintPreviewModal } from '../components/ui/PrintPreviewModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -30,6 +36,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const [printOpen, setPrintOpen] = useState(false);
   const [restoreOnDelete, setRestoreOnDelete] = useState(true);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [visitSearch, setVisitSearch] = useState('');
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const visibleDoctors = useMemo(() => {
@@ -138,6 +145,13 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   };
 
   const targetVisit = deleteTargetId ? data.visits.find((v) => v.id === deleteTargetId) : null;
+  const filteredVisits = useMemo(
+    () =>
+      data.visits.filter((v) =>
+        matchesSmartSearch([v.doctor, v.specialty, v.product, v.notes, v.date, v.region], visitSearch)
+      ),
+    [data.visits, visitSearch]
+  );
 
   return (
     <div className="space-y-5">
@@ -324,9 +338,28 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
           </div>
         </div>
 
-        {data.visits.length === 0 ? (
+        {data.visits.length > 0 && (
+          <div className="relative mb-3">
+            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
+            <input
+              type="search"
+              value={visitSearch}
+              onChange={(e) => setVisitSearch(e.target.value)}
+              placeholder={isEn ? 'Smart search visits...' : 'بحث ذكي في الزيارات (الطبيب، الصنف، الملاحظات)...'}
+              className="w-full min-h-[42px] pr-9 pl-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+            />
+          </div>
+        )}
+
+        {filteredVisits.length === 0 ? (
           <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-            {isEn ? 'No visits recorded yet.' : 'لا توجد زيارات مسجلة بعد.'}
+            {data.visits.length === 0
+              ? isEn
+                ? 'No visits recorded yet.'
+                : 'لا توجد زيارات مسجلة بعد.'
+              : isEn
+                ? 'No matching visits.'
+                : 'لا توجد زيارات مطابقة للبحث.'}
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -343,7 +376,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.visits.map((v) => (
+                {filteredVisits.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                     <td className="p-3 font-mono tabular-nums whitespace-nowrap">{v.date}</td>
                     <td className="p-3 font-semibold text-slate-900 dark:text-slate-100">

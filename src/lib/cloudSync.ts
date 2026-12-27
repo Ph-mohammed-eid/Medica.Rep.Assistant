@@ -290,8 +290,12 @@ export async function fetchCloudWorkspace(uid: string): Promise<Partial<Workspac
       const snap = await getDocs(q);
       return snap.docs.map((d) => {
         const raw = d.data();
-        const { ownerId: _o, createdAt: _c, updatedAt: _u, ...rest } = raw;
-        return { ...rest, id: d.id } as T;
+        const { ownerId: _o, createdAt: _c, updatedAt, ...rest } = raw;
+        const ts =
+          updatedAt && typeof (updatedAt as { toMillis?: () => number }).toMillis === 'function'
+            ? (updatedAt as { toMillis: () => number }).toMillis()
+            : 0;
+        return { ...rest, id: d.id, ...(ts ? { updatedAtMs: ts } : {}) } as T;
       });
     };
 

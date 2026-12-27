@@ -18,12 +18,17 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import {
   buildDoctorWhatsAppText,
   extractExactCoords,
+  formatDistanceKm,
   getDoctorMapsUrl,
   getLocalToday,
   getWhatsAppUrl,
+  haversineKm,
   isDirectMapValue,
   isShortMapsUrl,
+  matchesSmartSearch,
+  parseLatLng,
   resolveShortMapUrl,
+  type LatLng,
 } from '../lib/utils';
 
 interface MapViewProps {
@@ -50,6 +55,8 @@ export const MapView: React.FC<MapViewProps> = ({
   const [zoom, setZoom] = useState(15);
   const [manualCoords, setManualCoords] = useState('');
   const [resolving, setResolving] = useState(false);
+  const [userPos, setUserPos] = useState<LatLng | null>(null);
+  const [locatingUser, setLocatingUser] = useState(false);
 
   const hiddenSpecs = useMemo(
     () => new Set(data.settings.hiddenSpecialties || []),
@@ -79,10 +86,10 @@ export const MapView: React.FC<MapViewProps> = ({
     return Array.from(s).slice(0, 14);
   }, [data.doctors]);
 
-  const { matched, withoutLinkCount } = useMemo(() => {
-    const q = search.trim().toLowerCase();
+  const { matched, withoutLinkCount, distanceMap } = useMemo(() => {
     let without = 0;
     const list: Doctor[] = [];
+    const dMap = new Map<string, number>();
 
     data.doctors.forEach((d) => {
       if (hiddenSpecs.has((d.specialty || 'غير محدد').trim())) return;
@@ -95,12 +102,14 @@ export const MapView: React.FC<MapViewProps> = ({
       }
       if (zoneFilter && (d.mainStreet || d.district || '').trim() !== zoneFilter) return;
       if (classFilter && (d.cls || '') !== classFilter) return;
-      if (q) {
-        const hay = [d.name, d.pharmacy, d.region, d.mainStreet, d.specialty]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return;
+      if (
+        search.trim() &&
+        !matchesSmartSearch(
+          [d.name, d.pharmacy, d.region, d.mainStreet, d.district, d.specialty],
+          search
+        )
+      ) {
+        return;
       }
 
       const hasLink = isDirectMapValue(d.coords) || isDirectMapValue(d.mapLink);
@@ -108,11 +117,44 @@ export const MapView: React.FC<MapViewProps> = ({
         without += 1;
         return;
       }
+      if (userPos) {
+        const docPos = parseLatLng(d.coords) || parseLatLng(d.mapLink);
+        if (docPos) dMap.set(d.id, haversineKm(userPos, docPos));
+      }
       list.push(d);
     });
 
-    return { matched: list, withoutLinkCount: without };
-  }, [data.doctors, hiddenSpecs, periodDoctorIds, zoneFilter, classFilter, search]);
+    if (userPos) {
+      list.sort((a, b) => (dMap.get(a.id) ?? 999999) - (dMap.get(b.id) ?? 999999));
+    }
+
+    return { matched: list, withoutLinkCount: without, distanceMap: dMap };
+  }, [data.doctors, hiddenSpecs, periodDoctorIds, zoneFilter, classFilter, search, userPos]);
+
+  const handleSortNearest = () => {
+    if (userPos) {
+      setUserPos(null);
+      showToast(isEn ? 'Distance sort cleared.' : 'تم إلغاء الترتيب حسب المسافة.');
+      return;
+    }
+    if (!navigator.geolocation) {
+      showToast(isEn ? 'GPS unavailable.' : 'خدمة GPS غير متوفرة في هذا الجهاز.');
+      return;
+    }
+    setLocatingUser(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocatingUser(false);
+        showToast(isEn ? 'Sorted nearest first.' : 'تم ترتيب الأطباء من الأقرب لموقعك.');
+      },
+      () => {
+        setLocatingUser(false);
+        showToast(isEn ? 'Allow location access to sort.' : 'تعذر تحديد موقعك — تأكد من إذن GPS.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   useEffect(() => {
     if (focusedDoctor) {
@@ -225,17 +267,44 @@ export const MapView: React.FC<MapViewProps> = ({
                   : ` • ${withoutLinkCount} بدون رابط خريطة`)}
             </p>
           </div>
-          {routeUrl && (
-            <a
-              href={routeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSortNearest}
+              disabled={locatingUser}
+              className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                userPos
+                  ? 'bg-sky-700 text-white border-sky-700'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
             >
-              <Navigation className="w-4 h-4" />
-              <span>{isEn ? 'Open Multi-Stop Route' : 'مسار الجولة الكامل'}</span>
-            </a>
-          )}
+              <LocateFixed className="w-4 h-4" />
+              <span>
+                {locatingUser
+                  ? isEn
+                    ? 'Locating...'
+                    : 'تحديد...'
+                  : userPos
+                    ? isEn
+                      ? 'Nearest: ON'
+                      : 'مرتب بالأقرب ✓'
+                    : isEn
+                      ? 'Sort nearest'
+                      : 'الأقرب لي (GPS)'}
+              </span>
+            </button>
+            {routeUrl && (
+              <a
+                href={routeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              >
+                <Navigation className="w-4 h-4" />
+                <span>{isEn ? 'Open Multi-Stop Route' : 'مسار الجولة الكامل'}</span>
+              </a>
+            )}
+          </div>
         </div>
 
         {/* Period segmented filter */}
@@ -349,11 +418,21 @@ export const MapView: React.FC<MapViewProps> = ({
                       {d.name}
                     </span>
                     <span
-                      className={`text-[10px] font-mono shrink-0 ${
-                        hasExact ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600'
+                      className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                        distanceMap.has(d.id)
+                          ? 'text-sky-700 dark:text-sky-300 font-semibold'
+                          : hasExact
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-600'
                       }`}
                     >
-                      {hasExact ? 'GPS' : isEn ? 'Link' : 'رابط'}
+                      {distanceMap.has(d.id)
+                        ? formatDistanceKm(distanceMap.get(d.id)!, isEn)
+                        : hasExact
+                          ? 'GPS'
+                          : isEn
+                            ? 'Link'
+                            : 'رابط'}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">

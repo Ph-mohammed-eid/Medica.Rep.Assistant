@@ -258,3 +258,95 @@ export function clampNum(val: unknown, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
   return Math.min(max, Math.max(min, n));
 }
+
+/** Normalize Arabic text so searches ignore hamza variants, ta-marbuta, alif-maqsura, tatweel & diacritics */
+export function normalizeArabic(text?: string | null): string {
+  if (!text) return '';
+  return String(text)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Smart multi-word search across Arabic & English strings */
+export function matchesSmartSearch(parts: (string | undefined | null)[], query: string): boolean {
+  const nq = normalizeArabic(query);
+  if (!nq) return true;
+  const hay = normalizeArabic(parts.filter(Boolean).join(' '));
+  const tokens = nq.split(' ').filter(Boolean);
+  return tokens.every((tok) => hay.includes(tok));
+}
+
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+export function parseLatLng(raw?: string | null): LatLng | null {
+  const coords = extractExactCoords(raw || undefined);
+  if (!coords) return null;
+  const [latStr, lngStr] = coords.split(',');
+  const lat = Number(latStr);
+  const lng = Number(lngStr);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+/** Great-circle distance in kilometers (works fully offline) */
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function formatDistanceKm(km: number, isEn = false): string {
+  if (!Number.isFinite(km) || km < 0) return '';
+  if (km < 1) {
+    const m = Math.max(10, Math.round((km * 1000) / 10) * 10);
+    return isEn ? `${m} m` : `${m} م`;
+  }
+  const rounded = km >= 10 ? km.toFixed(0) : km.toFixed(1);
+  return isEn ? `${rounded} km` : `${rounded} كم`;
+}
+
+export function getDisplayUserName(
+  repName?: string | null,
+  googleDisplayName?: string | null,
+  email?: string | null
+): string {
+  const cleanRep = (repName || '').trim();
+  if (cleanRep) return cleanRep;
+  const cleanGoogle = (googleDisplayName || '').trim();
+  if (cleanGoogle) return cleanGoogle.split(/\s+/).slice(0, 2).join(' ');
+  const cleanEmail = (email || '').trim();
+  if (cleanEmail && cleanEmail.includes('@')) {
+    return cleanEmail.split('@')[0];
+  }
+  return '';
+}
+
+export function getGreetingTitle(
+  isEn: boolean,
+  repName?: string | null,
+  googleDisplayName?: string | null,
+  email?: string | null
+): string {
+  const name = getDisplayUserName(repName, googleDisplayName, email);
+  if (!name) return isEn ? 'MedRep Assistant' : 'مساعد المندوب';
+  return isEn ? `Hello, ${name}` : `مرحباً، ${name}`;
+}
+

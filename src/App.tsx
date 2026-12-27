@@ -4,10 +4,13 @@ import {
   CalendarDays,
   Cloud,
   CloudOff,
+  FileText,
   Home,
   MapPin,
   Menu,
   Moon,
+  Plus,
+  Search,
   Settings,
   ShoppingBag,
   Stethoscope,
@@ -19,8 +22,9 @@ import {
 } from 'lucide-react';
 import type { Doctor, TabId } from './types';
 import { useWorkspace } from './context/WorkspaceContext';
-import { daysBetween, getLocalToday } from './lib/utils';
+import { daysBetween, getGreetingTitle, getLocalToday, matchesSmartSearch } from './lib/utils';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReportCardModal } from './components/ReportCardModal';
 import { Modal } from './components/ui/Modal';
 import { HomeView } from './views/HomeView';
 import { PlanView } from './views/PlanView';
@@ -41,10 +45,36 @@ export default function App() {
   const [mapDoctor, setMapDoctor] = useState<Doctor | null>(null);
   const [backupDismissed, setBackupDismissed] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.photoURL]);
+
+  const greetingTitle = getGreetingTitle(
+    isEn,
+    data.settings.repName,
+    user?.displayName,
+    user?.email
+  );
+
+  const quickDoctors = useMemo(() => {
+    const today = getLocalToday();
+    const hidden = new Set(data.settings.hiddenSpecialties || []);
+    return data.doctors
+      .filter((d) => !hidden.has((d.specialty || 'غير محدد').trim()))
+      .filter((d) =>
+        matchesSmartSearch([d.name, d.specialty, d.pharmacy, d.region, d.mainStreet], quickSearch)
+      )
+      .sort((a, b) => {
+        const aDays = a.lastVisit ? daysBetween(a.lastVisit, today) : 99999;
+        const bDays = b.lastVisit ? daysBetween(b.lastVisit, today) : 99999;
+        return bDays - aDays;
+      })
+      .slice(0, 12);
+  }, [data.doctors, data.settings.hiddenSpecialties, quickSearch]);
 
   const navigate = (next: TabId) => {
     setTab(next);
@@ -124,8 +154,8 @@ export default function App() {
                 <User className="w-4 h-4" />
               </div>
             )}
-            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
-              {isEn ? 'MedRep Assistant' : 'مساعد المندوب'}
+            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate max-w-[170px] sm:max-w-[230px]">
+              {greetingTitle}
             </span>
           </button>
 
@@ -156,6 +186,15 @@ export default function App() {
             <div className="hidden sm:block">
               <PWAInstallButton lang={data.settings.lang} variant="button" />
             </div>
+            <button
+              type="button"
+              onClick={() => setReportOpen(true)}
+              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label={isEn ? 'Report Card' : 'بطاقة التقرير'}
+              title={isEn ? 'Supervisor Report Card' : 'بطاقة التقرير للمشرف'}
+            >
+              <FileText className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -360,11 +399,119 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              setReportOpen(true);
+            }}
+            className="w-full min-h-[48px] flex items-center gap-3 px-4 rounded-2xl text-sm font-semibold border bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700"
+          >
+            <FileText className="w-5 h-5 shrink-0 text-teal-700 dark:text-teal-400" />
+            <span>{isEn ? 'Supervisor Report Card' : 'بطاقة التقرير اليومي / الشهري'}</span>
+          </button>
           <div className="pt-2">
             <PWAInstallButton lang={data.settings.lang} variant="menuItem" />
           </div>
         </div>
       </Modal>
+
+      {/* Floating Quick-Visit Action Button */}
+      {tab !== 'visits' && (
+        <button
+          type="button"
+          onClick={() => {
+            setQuickSearch('');
+            setQuickOpen(true);
+          }}
+          className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-20 inline-flex items-center gap-2 min-h-[48px] px-4 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-lg transition-transform no-print"
+          aria-label={isEn ? 'Quick visit' : 'زيارة سريعة'}
+        >
+          <Plus className="w-5 h-5" />
+          <span className="hidden sm:inline">{isEn ? 'Quick Visit' : 'زيارة سريعة'}</span>
+        </button>
+      )}
+
+      {/* Quick Visit Picker Modal */}
+      <Modal
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        title={isEn ? 'Quick Visit' : 'تسجيل زيارة سريعة'}
+        subtitle={
+          isEn
+            ? 'Sorted by overdue / least recently visited first'
+            : 'الأطباء الأقدم زيارةً أو غير المزارين يظهرون أولاً'
+        }
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
+            <input
+              type="search"
+              value={quickSearch}
+              onChange={(e) => setQuickSearch(e.target.value)}
+              placeholder={isEn ? 'Smart search doctor...' : 'بحث ذكي عن طبيب أو صيدلية...'}
+              className="w-full min-h-[44px] pr-9 pl-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+            />
+          </div>
+
+          {quickDoctors.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
+              {data.doctors.length === 0
+                ? isEn
+                  ? 'Add doctors first to log visits.'
+                  : 'أضف أطباء إلى الدليل أولاً.'
+                : isEn
+                  ? 'No matching doctors.'
+                  : 'لا توجد نتائج مطابقة.'}
+            </p>
+          ) : (
+            <div className="space-y-1.5 max-h-72 overflow-y-auto">
+              {quickDoctors.map((d) => {
+                const days = d.lastVisit ? daysBetween(d.lastVisit, getLocalToday()) : null;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickOpen(false);
+                      handleQuickVisit(d);
+                    }}
+                    className="w-full text-right p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {d.name}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {[d.specialty, d.pharmacy].filter(Boolean).join(' • ') || '—'}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono shrink-0 ${
+                        days === null || days > (data.settings.revisitDays || 14)
+                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {days === null
+                        ? isEn
+                          ? 'New'
+                          : 'جديد'
+                        : isEn
+                          ? `${days}d ago`
+                          : `قبل ${days}ي`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <ReportCardModal open={reportOpen} onClose={() => setReportOpen(false)} />
 
       {/* Floating Toast */}
       {toast && (

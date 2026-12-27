@@ -27,6 +27,7 @@ import {
   getWhatsAppUrl,
   isShortMapsUrl,
   makeId,
+  matchesSmartSearch,
   resolveShortMapUrl,
 } from '../lib/utils';
 import {
@@ -134,29 +135,27 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   );
 
   const filteredDoctors = useMemo(() => {
-    const q = queryText.trim().toLowerCase();
     const list = data.doctors.filter((d) => {
       if (hiddenSpecs.has((d.specialty || 'غير محدد').trim())) return false;
       if (classFilter && (d.cls || '') !== classFilter) return false;
-      if (!q) return true;
-      const hay = [
-        d.name,
-        d.specialty,
-        d.pharmacy,
-        d.district,
-        d.mainStreet,
-        d.subStreet,
-        d.region,
-        d.cls,
-        d.color,
-        d.workPhone,
-        d.phone,
-        d.lastNote,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+      if (!queryText.trim()) return true;
+      return matchesSmartSearch(
+        [
+          d.name,
+          d.specialty,
+          d.pharmacy,
+          d.district,
+          d.mainStreet,
+          d.subStreet,
+          d.region,
+          d.cls,
+          d.color,
+          d.workPhone,
+          d.phone,
+          d.lastNote,
+        ],
+        queryText
+      );
     });
 
     const sorted = [...list];
