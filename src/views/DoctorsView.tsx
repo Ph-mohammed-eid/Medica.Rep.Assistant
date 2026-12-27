@@ -31,6 +31,7 @@ import {
   isShortMapsUrl,
   makeId,
   matchesSmartSearch,
+  normalizeMapInput,
   resolveShortMapUrl,
 } from '../lib/utils';
 import {
@@ -257,14 +258,14 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   };
 
   const handleResolveLink = async () => {
-    const raw = form.mapLink.trim();
+    const raw = normalizeMapInput(form.mapLink);
     if (!raw) {
       showToast(isEn ? 'Paste a Google Maps link first.' : 'ألصق رابط خرائط كوكل أولاً.');
       return;
     }
     const direct = extractExactCoords(raw);
     if (direct) {
-      setForm((prev) => ({ ...prev, coords: direct }));
+      setForm((prev) => ({ ...prev, coords: direct, mapLink: raw }));
       showToast(isEn ? 'Coordinates extracted.' : `تم استخراج الإحداثيات: ${direct}`);
       return;
     }
@@ -283,10 +284,13 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       setForm((prev) => ({
         ...prev,
         coords: res.coords || prev.coords,
-        mapLink: res.resolvedUrl || prev.mapLink,
+        mapLink: res.resolvedUrl || raw,
       }));
       showToast(isEn ? 'Short link resolved.' : `تم فك الرابط وحفظ الإحداثيات: ${res.coords}`);
     } else {
+      if (res.resolvedUrl && /^https?:\/\//i.test(res.resolvedUrl)) {
+        setForm((prev) => ({ ...prev, mapLink: res.resolvedUrl || raw }));
+      }
       showToast(res.error || (isEn ? 'Could not resolve link.' : 'تعذر فك الرابط المختصر.'));
     }
   };
@@ -320,7 +324,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       cls: form.cls.trim(),
       color: form.color.trim(),
       rawType: existing?.rawType || '',
-      mapLink: form.mapLink.trim(),
+      mapLink: normalizeMapInput(form.mapLink),
       coords: extracted,
       workPhone: form.workPhone.trim(),
       phone: form.phone.trim(),
@@ -1125,6 +1129,20 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                           : 'استخراج الإحداثيات'}
                   </span>
                 </button>
+                {form.mapLink.trim() && (
+                  <a
+                    href={getDoctorMapsUrl(
+                      { ...form, mapLink: normalizeMapInput(form.mapLink) },
+                      data.settings.defaultDistrict
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Test link' : 'تجربة الفتح'}</span>
+                  </a>
+                )}
                 {form.coords && (
                   <span className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
                     ✓ {form.coords}

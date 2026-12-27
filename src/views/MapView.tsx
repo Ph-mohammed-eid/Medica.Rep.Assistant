@@ -26,6 +26,7 @@ import {
   isDirectMapValue,
   isShortMapsUrl,
   matchesSmartSearch,
+  normalizeMapInput,
   parseLatLng,
   resolveShortMapUrl,
   type LatLng,
@@ -194,18 +195,25 @@ export const MapView: React.FC<MapViewProps> = ({
   }, [matched]);
 
   const handleResolveShort = async (doc: Doctor) => {
-    if (!doc.mapLink) return;
+    const cleaned = normalizeMapInput(doc.mapLink);
+    if (!cleaned) return;
     setResolving(true);
-    const res = await resolveShortMapUrl(doc.mapLink);
+    const res = await resolveShortMapUrl(cleaned);
     setResolving(false);
     if (res.coords) {
       upsertDoctor({
         ...doc,
         coords: res.coords,
-        mapLink: res.resolvedUrl || doc.mapLink,
+        mapLink: res.resolvedUrl || cleaned,
       });
       showToast(`تم فك الرابط وتثبيت الموقع: ${res.coords}`);
     } else {
+      if (res.resolvedUrl && res.resolvedUrl !== doc.mapLink) {
+        upsertDoctor({
+          ...doc,
+          mapLink: res.resolvedUrl,
+        });
+      }
       showToast(res.error || 'تعذر فك الرابط المختصر.');
     }
   };
@@ -591,7 +599,10 @@ export const MapView: React.FC<MapViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {isShortMapsUrl(selectedDoctor.mapLink) && (
+                    {Boolean(
+                      selectedDoctor.mapLink &&
+                        /^https?:\/\//i.test(normalizeMapInput(selectedDoctor.mapLink))
+                    ) && (
                       <button
                         type="button"
                         disabled={resolving}

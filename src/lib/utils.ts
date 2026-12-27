@@ -106,12 +106,16 @@ export function formatDualCurrency(
   return parts.length ? parts.join(' + ') : formatMoney(0, 'IQD', locale);
 }
 
-function normalizeMapInput(raw?: string): string {
+export function normalizeMapInput(raw?: string): string {
   if (!raw) return '';
   const trimmed = raw.trim();
   const embedded = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
   if (embedded) return embedded[0].replace(/[),.;\]]+$/, '');
-  if (/^(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/maps|share\.google|(?:www\.|maps\.)?google\.[a-z.]{2,6}\/maps)\//i.test(trimmed)) {
+  if (
+    /^(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/maps|share\.google|(?:www\.|maps\.)?google\.[a-z.]{2,6}\/(?:maps|share\.google))/i.test(
+      trimmed
+    )
+  ) {
     return `https://${trimmed.replace(/[),.;\]]+$/, '')}`;
   }
   return trimmed;
@@ -157,7 +161,7 @@ export function extractExactCoords(raw?: string): string | null {
       if (p) return p;
     }
     const mQ = s.match(
-      /[?&](?:q|ll|query|center|destination|daddr|saddr|viewpoint|markers)=(?:[^&]*?(?:%7C|\|))?(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/i
+      /[?&](?:q|ll|query|destination|daddr|saddr|viewpoint|markers)=(?:[^&]*?(?:%7C|\|))?(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/i
     );
     if (mQ) {
       const p = validLatLngPair(mQ[1], mQ[2]);
@@ -199,8 +203,10 @@ export function getDoctorMapsUrl(doc: Partial<Doctor>, defaultDistrict = ''): st
   if (coords) {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coords)}`;
   }
-  const raw = (doc.mapLink || '').trim();
-  if (raw && /^https?:\/\//i.test(raw)) return raw;
+  const normalized = normalizeMapInput(doc.mapLink);
+  if (normalized && /^https?:\/\//i.test(normalized)) {
+    return normalized.replace(/^http:\/\//i, 'https://');
+  }
   const parts = [doc.name, doc.pharmacy, doc.mainStreet, doc.subStreet, doc.district || defaultDistrict]
     .map((x) => (x || '').trim())
     .filter(Boolean);
