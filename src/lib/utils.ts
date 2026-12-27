@@ -1,0 +1,260 @@
+import type { BonusType, Currency, Doctor, Order, Visit } from '../types';
+
+/** Safe alphanumeric ID matching Firestore rule isValidId() regex */
+export function makeId(prefix = 'id'): string {
+  const rand = Math.random().toString(36).slice(2, 9);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+/** Local device date YYYY-MM-DD (avoids UTC midnight shift bug) */
+export function getLocalToday(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function offsetLocalDays(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function daysBetween(a?: string, b?: string): number {
+  if (!a || !b) return 9999;
+  const d1 = new Date(`${a}T00:00:00`);
+  const d2 = new Date(`${b}T00:00:00`);
+  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return 9999;
+  return Math.max(0, Math.floor((d2.getTime() - d1.getTime()) / 86400000));
+}
+
+export function formatMoney(
+  val: number,
+  currency: Currency = 'IQD',
+  locale: 'en-US' | 'ar-EG' = 'en-US'
+): string {
+  const num = Number(val || 0);
+  if (currency === 'USD') {
+    return `$${num.toLocaleString(locale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  return `${Math.round(num).toLocaleString(locale)} د.ع`;
+}
+
+export interface OrderMathResult {
+  total: number;
+  net: number;
+  bonusUnits: number;
+  bonusPct: number;
+  eqDiscPct: number;
+  bonusLabel: string;
+  disc: number;
+  totalUnits: number;
+}
+
+export function calcOrderMath(params: {
+  qty: number;
+  bonus: number;
+  bonusType: BonusType;
+  price: number;
+  disc: number;
+}): OrderMathResult {
+  const qty = Math.max(0, Number(params.qty || 0));
+  const bonusRaw = Math.max(0, Number(params.bonus || 0));
+  const bonusType = params.bonusType || 'units';
+  const bonusUnits = bonusType === 'percent' ? (qty * bonusRaw) / 100 : bonusRaw;
+  const price = Math.max(0, Number(params.price || 0));
+  const disc = Math.min(90, Math.max(0, Number(params.disc || 0)));
+  const total = qty * price * (1 - disc / 100);
+  const totalUnits = qty + bonusUnits;
+  const net = totalUnits > 0 ? total / totalUnits : price;
+  const bonusPct = qty > 0 ? (bonusUnits / qty) * 100 : 0;
+  const eqDiscPct = totalUnits > 0 ? (bonusUnits / totalUnits) * 100 : 0;
+  const bonusLabel =
+    bonusType === 'percent'
+      ? `${bonusRaw}% (${Number(bonusUnits.toFixed(1))} ق)`
+      : `${bonusRaw} ق (${bonusPct.toFixed(1)}%)`;
+  return { total, net, bonusUnits, bonusPct, eqDiscPct, bonusLabel, disc, totalUnits };
+}
+
+/** Separate totals strictly by currency — never adds IQD and USD together! */
+export function sumOrdersByCurrency(orders: Order[]): { IQD: number; USD: number } {
+  return orders.reduce(
+    (acc, o) => {
+      const m = calcOrderMath(o);
+      if (o.currency === 'USD') acc.USD += m.total;
+      else acc.IQD += m.total;
+      return acc;
+    },
+    { IQD: 0, USD: 0 }
+  );
+}
+
+export function formatDualCurrency(
+  totals: { IQD: number; USD: number },
+  locale: 'en-US' | 'ar-EG' = 'en-US'
+): string {
+  const parts: string[] = [];
+  if (totals.IQD > 0) parts.push(formatMoney(totals.IQD, 'IQD', locale));
+  if (totals.USD > 0) parts.push(formatMoney(totals.USD, 'USD', locale));
+  return parts.length ? parts.join(' + ') : formatMoney(0, 'IQD', locale);
+}
+
+export function extractExactCoords(raw?: string): string | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  const mPin = s.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+  if (mPin) return `${mPin[1]},${mPin[2]}`;
+  const mQ = s.match(/[?&](?:q|ll|query|center|daddr|saddr)=(-?\d{1,2}\.\d+)[,%20\s+]+(-?\d{1,3}\.\d+)/i);
+  if (mQ) return `${mQ[1]},${mQ[2]}`;
+  const mAt = s.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+  if (mAt) return `${mAt[1]},${mAt[2]}`;
+  const mBare = s.match(/^\s*(-?\d{1,2}\.\d+)\s*[,\s]\s*(-?\d{1,3}\.\d+)\s*$/);
+  if (mBare) return `${mBare[1]},${mBare[2]}`;
+  return null;
+}
+
+export function isShortMapsUrl(url?: string): boolean {
+  if (!url) return false;
+  return /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(url.trim());
+}
+
+export function isDirectMapValue(raw?: string): boolean {
+  if (!raw) return false;
+  const s = raw.trim();
+  return /^https?:\/\//i.test(s) || !!extractExactCoords(s);
+}
+
+export function getDoctorMapsUrl(doc: Partial<Doctor>, defaultDistrict = ''): string {
+  const coords = doc.coords || extractExactCoords(doc.mapLink);
+  if (coords) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coords)}`;
+  }
+  const raw = (doc.mapLink || '').trim();
+  if (raw && /^https?:\/\//i.test(raw)) return raw;
+  const parts = [doc.name, doc.pharmacy, doc.mainStreet, doc.subStreet, doc.district || defaultDistrict]
+    .map((x) => (x || '').trim())
+    .filter(Boolean);
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(' '))}`;
+}
+
+export function getWhatsAppUrl(text: string, phone = ''): string {
+  const cleaned = phone.replace(/[^\d]/g, '');
+  if (cleaned) {
+    return `https://wa.me/${cleaned}?text=${encodeURIComponent(text)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+export function buildOrderWhatsAppText(
+  o: Order,
+  locale: 'en-US' | 'ar-EG' = 'en-US'
+): string {
+  const m = calcOrderMath(o);
+  return [
+    'طلبية دوائية:',
+    `• الصيدلية / المذخر: ${o.pharmacy}`,
+    o.product ? `• الصنف: ${o.product}` : '',
+    `• الكمية: ${o.qty} علبة`,
+    `• البونص: ${m.bonusLabel}`,
+    m.disc > 0 ? `• الخصم الإضافي: ${m.disc}%` : '',
+    `• سعر العلبة: ${formatMoney(o.price, o.currency, locale)}`,
+    `• الصافي للعلبة: ${formatMoney(m.net, o.currency, locale)}`,
+    `• الإجمالي النهائي: ${formatMoney(m.total, o.currency, locale)}`,
+    `• الاستحقاق: ${o.due} (${o.status})`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildVisitWhatsAppText(v: Visit): string {
+  return [
+    `تقرير زيارة (${v.date}):`,
+    `• الطبيب: ${v.doctor}`,
+    `• الصنف: ${v.product}`,
+    `• العينات المسلمة: ${v.samples}`,
+    `• الطلبية: ${v.units} علبة`,
+    v.notes ? `• الملاحظات: ${v.notes}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildDoctorWhatsAppText(d: Doctor, defaultDistrict = ''): string {
+  return [
+    'تقرير طبيب:',
+    `• الاسم: ${d.name}`,
+    d.specialty ? `• الاختصاص: ${d.specialty}` : '',
+    d.pharmacy ? `• الصيدلية: ${d.pharmacy}` : '',
+    d.cls ? `• الصنف: ${d.cls}` : '',
+    d.color ? `• اللون: ${d.color}` : '',
+    d.lastVisit ? `• آخر زيارة: ${d.lastVisit}` : '• لم يُزَر بعد',
+    d.lastNote ? `• الملاحظات: ${d.lastNote}` : '',
+    `• الموقع: ${getDoctorMapsUrl(d, defaultDistrict)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function buildDailySummaryText(
+  visits: Visit[],
+  date: string,
+  repFooter = ''
+): string {
+  const dayVisits = visits.filter((v) => v.date === date);
+  const lines = [
+    'السلام عليكم، تحية طيبة',
+    `ملخص النزول الميداني (${date}):`,
+    `إجمالي الزيارات: ${dayVisits.length}`,
+  ];
+  dayVisits.forEach((v) => {
+    let entry = `• تمت زيارة ${v.doctor} على الأيتم ${v.product}`;
+    if (v.notes?.trim()) entry += ` — ${v.notes.trim()}`;
+    if (v.samples > 0) entry += ` (العينات: ${v.samples})`;
+    if (v.units > 0) entry += ` (الطلبية: ${v.units} علبة)`;
+    lines.push(entry);
+  });
+  if (repFooter) lines.push(repFooter);
+  return lines.join('\n');
+}
+
+export async function resolveShortMapUrl(url: string): Promise<{ coords?: string; resolvedUrl?: string; error?: string }> {
+  const direct = extractExactCoords(url);
+  if (direct) return { coords: direct, resolvedUrl: url };
+  try {
+    const res = await fetch('/api/resolve-map-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { error: data.error || 'تعذر فك الرابط.' };
+    return { coords: data.coords, resolvedUrl: data.resolvedUrl };
+  } catch {
+    return { error: 'تأكد من توفر الإنترنت لفك الروابط المختصرة.' };
+  }
+}
+
+export function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  Object.entries(obj).forEach(([k, v]) => {
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
+export function truncateStr(val: unknown, maxLen: number): string {
+  return String(val ?? '').slice(0, maxLen);
+}
+
+export function clampNum(val: unknown, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}

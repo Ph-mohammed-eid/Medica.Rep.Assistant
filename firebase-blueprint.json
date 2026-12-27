@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private user workspace metadata, app settings, and customizable option lists.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "repName": { "type": "string", "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "repPhone": { "type": "string", "maxLength": 40 },
+        "defaultDistrict": { "type": "string", "maxLength": 80 },
+        "supervisorWa": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["IQD", "USD"] },
+        "defaultBonus": { "type": "number" },
+        "defaultDisc": { "type": "number" },
+        "dailyVisitTarget": { "type": "number" },
+        "revisitDays": { "type": "number" },
+        "backupDays": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "expiryAlertDays": { "type": "number" },
+        "trashRetentionDays": { "type": "number" },
+        "numLocale": { "type": "string", "enum": ["en-US", "ar-EG"] },
+        "doctorSort": { "type": "string", "enum": ["default", "name", "cls", "specialty", "oldest"] },
+        "fontSize": { "type": "string", "enum": ["normal", "large"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "lang": { "type": "string", "enum": ["ar", "en"] },
+        "offDays": { "type": "array", "description": "Bounded list of up to 7 weekday strings." },
+        "hiddenSpecialties": { "type": "array", "description": "Bounded list of up to 80 specialty strings." },
+        "colorOptions": { "type": "array", "description": "Bounded list of up to 20 personality color definitions." },
+        "classOptions": { "type": "array", "description": "Bounded list of up to 20 class definitions." },
+        "dailySummaryText": { "type": "string", "maxLength": 6000 },
+        "lastBackupDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "currency", "theme", "lang", "createdAt", "updatedAt"]
+    },
+    "Doctor": {
+      "title": "Doctor",
+      "description": "Doctor directory entry owned privately by the rep.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serial": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "medicalCategory": { "type": "string", "maxLength": 120 },
+        "pharmacy": { "type": "string", "maxLength": 160 },
+        "district": { "type": "string", "maxLength": 80 },
+        "mainStreet": { "type": "string", "maxLength": 120 },
+        "subStreet": { "type": "string", "maxLength": 120 },
+        "branch": { "type": "string", "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 300 },
+        "cls": { "type": "string", "maxLength": 24 },
+        "color": { "type": "string", "maxLength": 40 },
+        "rawType": { "type": "string", "maxLength": 80 },
+        "mapLink": { "type": "string", "maxLength": 1000 },
+        "coords": { "type": "string", "maxLength": 64 },
+        "workPhone": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "lastNote": { "type": "string", "maxLength": 2000 },
+        "lastVisit": { "type": "string", "maxLength": 20 },
+        "visits": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "visits", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Pharmaceutical product, targets, sample inventory, bonus, and deal price.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "generic": { "type": "string", "maxLength": 300 },
+        "price": { "type": "number" },
+        "priceCurrency": { "type": "string", "enum": ["IQD", "USD"] },
+        "target": { "type": "number" },
+        "stock": { "type": "number" },
+        "doses": { "type": "string", "maxLength": 300 },
+        "samplesPerDose": { "type": "string", "maxLength": 400 },
+        "bonus": { "type": "string", "maxLength": 120 },
+        "deal": { "type": "number" },
+        "dealCurrency": { "type": "string", "enum": ["IQD", "USD"] },
+        "expiry": { "type": "string", "maxLength": 20 },
+        "baseSold": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "price", "target", "stock", "dealCurrency", "createdAt", "updatedAt"]
+    },
+    "PlanEntry": {
+      "title": "PlanEntry",
+      "description": "Scheduled daily, weekly, or monthly doctor visit plan entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "period": { "type": "string", "enum": ["daily", "weekly", "monthly"] },
+        "day": { "type": "string", "maxLength": 40 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctor": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "product": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 20 },
+        "samples": { "type": "number" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "done": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "period", "doctor", "date", "done", "createdAt", "updatedAt"]
+    },
+    "Visit": {
+      "title": "Visit",
+      "description": "Recorded field visit with sample distribution and notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctor": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "cls": { "type": "string", "maxLength": 24 },
+        "region": { "type": "string", "maxLength": 300 },
+        "product": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "samples": { "type": "number" },
+        "units": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "doctor", "product", "samples", "units", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pharmacy or warehouse order with explicit currency, bonus, discount, and due date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pharmacy": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "product": { "type": "string", "maxLength": 160 },
+        "qty": { "type": "number" },
+        "bonus": { "type": "number" },
+        "bonusType": { "type": "string", "enum": ["units", "percent"] },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "enum": ["IQD", "USD"] },
+        "disc": { "type": "number" },
+        "due": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["مدفوعة", "آجل"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "pharmacy", "qty", "bonus", "bonusType", "price", "currency", "disc", "due", "status", "createdAt", "updatedAt"]
+    },
+    "LibraryCard": {
+      "title": "LibraryCard",
+      "description": "Offline scientific detailing card for a drug or study reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "dose": { "type": "string", "maxLength": 500 },
+        "key": { "type": "string", "maxLength": 3000 },
+        "inter": { "type": "string", "maxLength": 2000 },
+        "pdf": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "createdAt", "updatedAt"]
+    },
+    "TrashItem": {
+      "title": "TrashItem",
+      "description": "Soft-deleted item kept temporarily for user recovery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["doctor", "visit", "order", "plan", "product", "library"] },
+        "label": { "type": "string", "maxLength": 240 },
+        "deletedAt": { "type": "number" },
+        "deletedDate": { "type": "string", "maxLength": 20 },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "label", "deletedAt", "deletedDate", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Owner-only workspace settings and configuration."
+    },
+    "/users/{userId}/doctors/{doctorId}": {
+      "schema": { "$ref": "#/entities/Doctor" },
+      "description": "Owner-only doctor directory records."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Owner-only product catalog and sample inventory."
+    },
+    "/users/{userId}/planEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/PlanEntry" },
+      "description": "Owner-only daily, weekly, and monthly plan entries."
+    },
+    "/users/{userId}/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/Visit" },
+      "description": "Owner-only recorded field visits."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Owner-only pharmacy and warehouse orders."
+    },
+    "/users/{userId}/library/{cardId}": {
+      "schema": { "$ref": "#/entities/LibraryCard" },
+      "description": "Owner-only scientific drug detailing cards."
+    },
+    "/users/{userId}/trash/{trashId}": {
+      "schema": { "$ref": "#/entities/TrashItem" },
+      "description": "Owner-only soft-deleted recovery items."
+    }
+  }
+}

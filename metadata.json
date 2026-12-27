@@ -1,0 +1,6 @@
+{
+  "name": "مساعد المندوب الدوائي",
+  "description": "تطبيق ميداني متكامل للمندوب الدوائي يعمل أوفلاين على الآيفون والأندرويد مع مزامنة سحابية خاصة، لإدارة الأطباء والزيارات والعينات والطلبيات والبونص والخريطة.",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

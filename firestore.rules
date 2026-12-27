@@ -1,0 +1,406 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core hardened helper primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBoundedStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || isBoundedStr(data[key], maxLen);
+    }
+
+    function isNonNegNum(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isOptionalNonNegNum(data, key, maxVal) {
+      return !(key in data) || isNonNegNum(data[key], maxVal);
+    }
+
+    function isCurrency(val) {
+      return val is string && (val == 'IQD' || val == 'USD');
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'currency', 'theme', 'lang', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'repName', 'companyName', 'repPhone', 'defaultDistrict', 'supervisorWa',
+          'currency', 'defaultBonus', 'defaultDisc', 'dailyVisitTarget', 'revisitDays',
+          'backupDays', 'lowStockThreshold', 'expiryAlertDays', 'trashRetentionDays',
+          'numLocale', 'doctorSort', 'fontSize', 'theme', 'lang', 'offDays',
+          'hiddenSpecialties', 'colorOptions', 'classOptions', 'dailySummaryText',
+          'lastBackupDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId
+        && isOptionalStr(data, 'repName', 120)
+        && isOptionalStr(data, 'companyName', 160)
+        && isOptionalStr(data, 'repPhone', 40)
+        && isOptionalStr(data, 'defaultDistrict', 80)
+        && isOptionalStr(data, 'supervisorWa', 40)
+        && isCurrency(data.currency)
+        && isOptionalNonNegNum(data, 'defaultBonus', 1000)
+        && isOptionalNonNegNum(data, 'defaultDisc', 90)
+        && isOptionalNonNegNum(data, 'dailyVisitTarget', 200)
+        && isOptionalNonNegNum(data, 'revisitDays', 365)
+        && isOptionalNonNegNum(data, 'backupDays', 365)
+        && isOptionalNonNegNum(data, 'lowStockThreshold', 10000)
+        && isOptionalNonNegNum(data, 'expiryAlertDays', 365)
+        && isOptionalNonNegNum(data, 'trashRetentionDays', 365)
+        && (!('numLocale' in data) || (data.numLocale is string && (data.numLocale == 'en-US' || data.numLocale == 'ar-EG')))
+        && (!('doctorSort' in data) || (data.doctorSort is string && data.doctorSort in ['default', 'name', 'cls', 'specialty', 'oldest']))
+        && (!('fontSize' in data) || (data.fontSize is string && (data.fontSize == 'normal' || data.fontSize == 'large')))
+        && data.theme is string && (data.theme == 'light' || data.theme == 'dark')
+        && data.lang is string && (data.lang == 'ar' || data.lang == 'en')
+        && (!('offDays' in data) || (data.offDays is list && data.offDays.size() <= 7 && (data.offDays.size() == 0 || data.offDays[0] is string)))
+        && (!('hiddenSpecialties' in data) || (data.hiddenSpecialties is list && data.hiddenSpecialties.size() <= 80 && (data.hiddenSpecialties.size() == 0 || data.hiddenSpecialties[0] is string)))
+        && (!('colorOptions' in data) || (data.colorOptions is list && data.colorOptions.size() <= 20 && (data.colorOptions.size() == 0 || data.colorOptions[0] is map)))
+        && (!('classOptions' in data) || (data.classOptions is list && data.classOptions.size() <= 20 && (data.classOptions.size() == 0 || data.classOptions[0] is map)))
+        && isOptionalStr(data, 'dailySummaryText', 6000)
+        && isOptionalStr(data, 'lastBackupDate', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDoctor(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'visits', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'serial', 'name', 'specialty', 'medicalCategory', 'pharmacy',
+          'district', 'mainStreet', 'subStreet', 'branch', 'region', 'cls', 'color',
+          'rawType', 'mapLink', 'coords', 'workPhone', 'phone', 'lastNote', 'lastVisit',
+          'visits', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && isOptionalStr(data, 'serial', 40)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalStr(data, 'specialty', 120)
+        && isOptionalStr(data, 'medicalCategory', 120)
+        && isOptionalStr(data, 'pharmacy', 160)
+        && isOptionalStr(data, 'district', 80)
+        && isOptionalStr(data, 'mainStreet', 120)
+        && isOptionalStr(data, 'subStreet', 120)
+        && isOptionalStr(data, 'branch', 80)
+        && isOptionalStr(data, 'region', 300)
+        && isOptionalStr(data, 'cls', 24)
+        && isOptionalStr(data, 'color', 40)
+        && isOptionalStr(data, 'rawType', 80)
+        && isOptionalStr(data, 'mapLink', 1000)
+        && isOptionalStr(data, 'coords', 64)
+        && isOptionalStr(data, 'workPhone', 40)
+        && isOptionalStr(data, 'phone', 40)
+        && isOptionalStr(data, 'lastNote', 2000)
+        && isOptionalStr(data, 'lastVisit', 20)
+        && isNonNegNum(data.visits, 100000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'price', 'target', 'stock', 'dealCurrency', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'generic', 'price', 'priceCurrency', 'target',
+          'stock', 'doses', 'samplesPerDose', 'bonus', 'deal', 'dealCurrency',
+          'expiry', 'baseSold', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalStr(data, 'generic', 300)
+        && isNonNegNum(data.price, 100000000)
+        && (!('priceCurrency' in data) || isCurrency(data.priceCurrency))
+        && isNonNegNum(data.target, 1000000)
+        && isNonNegNum(data.stock, 1000000)
+        && isOptionalStr(data, 'doses', 300)
+        && isOptionalStr(data, 'samplesPerDose', 400)
+        && isOptionalStr(data, 'bonus', 120)
+        && isOptionalNonNegNum(data, 'deal', 100000000)
+        && isCurrency(data.dealCurrency)
+        && isOptionalStr(data, 'expiry', 20)
+        && isOptionalNonNegNum(data, 'baseSold', 1000000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanEntry(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'period', 'doctor', 'date', 'done', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'period', 'day', 'doctorId', 'doctor', 'product',
+          'date', 'samples', 'note', 'done', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.period is string && data.period in ['daily', 'weekly', 'monthly']
+        && isOptionalStr(data, 'day', 40)
+        && isOptionalStr(data, 'doctorId', 128)
+        && data.doctor is string && data.doctor.size() >= 1 && data.doctor.size() <= 160
+        && isOptionalStr(data, 'product', 160)
+        && isBoundedStr(data.date, 20)
+        && isOptionalNonNegNum(data, 'samples', 10000)
+        && isOptionalStr(data, 'note', 1000)
+        && data.done is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisit(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'date', 'doctor', 'product', 'samples', 'units', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'date', 'doctorId', 'doctor', 'specialty', 'cls',
+          'region', 'product', 'samples', 'units', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isOptionalStr(data, 'doctorId', 128)
+        && data.doctor is string && data.doctor.size() >= 1 && data.doctor.size() <= 160
+        && isOptionalStr(data, 'specialty', 120)
+        && isOptionalStr(data, 'cls', 24)
+        && isOptionalStr(data, 'region', 300)
+        && data.product is string && data.product.size() >= 1 && data.product.size() <= 160
+        && isNonNegNum(data.samples, 10000)
+        && isNonNegNum(data.units, 100000)
+        && isOptionalStr(data, 'notes', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pharmacy', 'qty', 'bonus', 'bonusType', 'price', 'currency', 'disc', 'due', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'pharmacy', 'product', 'qty', 'bonus', 'bonusType',
+          'price', 'currency', 'disc', 'due', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.pharmacy is string && data.pharmacy.size() >= 1 && data.pharmacy.size() <= 180
+        && isOptionalStr(data, 'product', 160)
+        && isNonNegNum(data.qty, 1000000)
+        && isNonNegNum(data.bonus, 1000000)
+        && data.bonusType is string && (data.bonusType == 'units' || data.bonusType == 'percent')
+        && isNonNegNum(data.price, 100000000)
+        && isCurrency(data.currency)
+        && isNonNegNum(data.disc, 90)
+        && isBoundedStr(data.due, 20)
+        && data.status is string && (data.status == 'مدفوعة' || data.status == 'آجل')
+        && isOptionalStr(data, 'notes', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLibraryCard(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'dose', 'key', 'inter', 'pdf', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalStr(data, 'dose', 500)
+        && isOptionalStr(data, 'key', 3000)
+        && isOptionalStr(data, 'inter', 2000)
+        && isOptionalStr(data, 'pdf', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrashItem(data, userId, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'label', 'deletedAt', 'deletedDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'type', 'label', 'deletedAt', 'deletedDate', 'payload', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == docId
+        && data.ownerId is string && data.ownerId == userId
+        && data.type is string && data.type in ['doctor', 'visit', 'order', 'plan', 'product', 'library']
+        && isBoundedStr(data.label, 240)
+        && isNonNegNum(data.deletedAt, 9999999999999)
+        && isBoundedStr(data.deletedDate, 20)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-isolated user workspace
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'repName', 'companyName', 'repPhone', 'defaultDistrict', 'supervisorWa',
+          'currency', 'defaultBonus', 'defaultDisc', 'dailyVisitTarget', 'revisitDays',
+          'backupDays', 'lowStockThreshold', 'expiryAlertDays', 'trashRetentionDays',
+          'numLocale', 'doctorSort', 'fontSize', 'theme', 'lang', 'offDays',
+          'hiddenSpecialties', 'colorOptions', 'classOptions', 'dailySummaryText',
+          'lastBackupDate', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /doctors/{doctorId} {
+        allow get: if isValidId(userId) && isValidId(doctorId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(doctorId) && isOwner(userId)
+          && isValidDoctor(incoming(), userId, doctorId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(doctorId) && isOwner(userId)
+          && isValidDoctor(incoming(), userId, doctorId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'serial', 'name', 'specialty', 'medicalCategory', 'pharmacy',
+            'district', 'mainStreet', 'subStreet', 'branch', 'region', 'cls', 'color',
+            'rawType', 'mapLink', 'coords', 'workPhone', 'phone', 'lastNote', 'lastVisit',
+            'visits', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(doctorId) && isOwner(userId);
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(productId) && isOwner(userId)
+          && isValidProduct(incoming(), userId, productId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(productId) && isOwner(userId)
+          && isValidProduct(incoming(), userId, productId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'generic', 'price', 'priceCurrency', 'target', 'stock',
+            'doses', 'samplesPerDose', 'bonus', 'deal', 'dealCurrency',
+            'expiry', 'baseSold', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(productId) && isOwner(userId);
+      }
+
+      match /planEntries/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(entryId) && isOwner(userId)
+          && isValidPlanEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(entryId) && isOwner(userId)
+          && isValidPlanEntry(incoming(), userId, entryId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'period', 'day', 'doctorId', 'doctor', 'product', 'date',
+            'samples', 'note', 'done', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      match /visits/{visitId} {
+        allow get: if isValidId(userId) && isValidId(visitId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(visitId) && isOwner(userId)
+          && isValidVisit(incoming(), userId, visitId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(visitId) && isOwner(userId)
+          && isValidVisit(incoming(), userId, visitId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'doctorId', 'doctor', 'specialty', 'cls', 'region',
+            'product', 'samples', 'units', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(visitId) && isOwner(userId);
+      }
+
+      match /orders/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(orderId) && isOwner(userId)
+          && isValidOrder(incoming(), userId, orderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(orderId) && isOwner(userId)
+          && isValidOrder(incoming(), userId, orderId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pharmacy', 'product', 'qty', 'bonus', 'bonusType', 'price',
+            'currency', 'disc', 'due', 'status', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId);
+      }
+
+      match /library/{cardId} {
+        allow get: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(cardId) && isOwner(userId)
+          && isValidLibraryCard(incoming(), userId, cardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(cardId) && isOwner(userId)
+          && isValidLibraryCard(incoming(), userId, cardId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'dose', 'key', 'inter', 'pdf', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+      }
+
+      match /trash/{trashId} {
+        allow get: if isValidId(userId) && isValidId(trashId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(trashId) && isOwner(userId)
+          && isValidTrashItem(incoming(), userId, trashId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(trashId) && isOwner(userId);
+      }
+    }
+  }
+}
