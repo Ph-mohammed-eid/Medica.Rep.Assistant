@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CalendarDays,
@@ -7,7 +7,6 @@ import {
   FileText,
   Home,
   MapPin,
-  Menu,
   Moon,
   Plus,
   Search,
@@ -40,7 +39,6 @@ export default function App() {
   const isEn = data.settings.lang === 'en';
 
   const [tab, setTab] = useState<TabId>('home');
-  const [moreOpen, setMoreOpen] = useState(false);
   const [visitDoctor, setVisitDoctor] = useState<Doctor | null>(null);
   const [mapDoctor, setMapDoctor] = useState<Doctor | null>(null);
   const [backupDismissed, setBackupDismissed] = useState(false);
@@ -48,10 +46,19 @@ export default function App() {
   const [reportOpen, setReportOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
+  const navScrollRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.photoURL]);
+
+  useEffect(() => {
+    const activeBtn = tabBtnRefs.current[tab];
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [tab]);
 
   const greetingTitle = getGreetingTitle(
     isEn,
@@ -78,7 +85,6 @@ export default function App() {
 
   const navigate = (next: TabId) => {
     setTab(next);
-    setMoreOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -112,9 +118,16 @@ export default function App() {
     { id: 'orders', label: isEn ? 'Orders' : 'الطلبيات', icon: ShoppingBag },
     { id: 'library', label: isEn ? 'Library' : 'المكتبة', icon: BookOpen },
     { id: 'map', label: isEn ? 'Map' : 'الخريطة', icon: MapPin },
+    { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
   ];
 
-  const isMoreActive = tab === 'orders' || tab === 'library' || tab === 'map' || tab === 'settings';
+  const handleNavWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = navScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft -= e.deltaY;
+    }
+  };
 
   if (!ready) {
     return (
@@ -132,10 +145,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Top Bar: 3 clean zones on desktop, compact bar on mobile */}
+      {/* Sticky Top Header + Swipeable Page Strip */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-safe no-print">
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-3">
-          {/* Zone 1: Single-line Brand */}
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-13 flex items-center justify-between gap-2">
+          {/* Brand / Personalized Greeting */}
           <button
             type="button"
             onClick={() => navigate('home')}
@@ -154,42 +167,20 @@ export default function App() {
                 <User className="w-4 h-4" />
               </div>
             )}
-            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate max-w-[170px] sm:max-w-[230px]">
+            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate max-w-[185px] sm:max-w-[280px]">
               {greetingTitle}
             </span>
           </button>
 
-          {/* Zone 2: Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Primary">
-            {navItems.map(({ id, label, icon: Icon }) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => navigate(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'bg-teal-700 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Compact Actions */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Compact Utility Actions */}
+          <div className="flex items-center gap-1 shrink-0">
             <div className="hidden sm:block">
               <PWAInstallButton lang={data.settings.lang} variant="button" />
             </div>
             <button
               type="button"
               onClick={() => setReportOpen(true)}
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label={isEn ? 'Report Card' : 'بطاقة التقرير'}
               title={isEn ? 'Supervisor Report Card' : 'بطاقة التقرير للمشرف'}
             >
@@ -200,7 +191,7 @@ export default function App() {
               onClick={() =>
                 updateSettings({ theme: data.settings.theme === 'dark' ? 'light' : 'dark' })
               }
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label={isEn ? 'Toggle theme' : 'تبديل الوضع الليلي'}
             >
               {data.settings.theme === 'dark' ? (
@@ -209,34 +200,59 @@ export default function App() {
                 <Moon className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => navigate('settings')}
-              className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl transition-colors ${
-                tab === 'settings'
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-              aria-label={isEn ? 'Settings & Cloud' : 'الإعدادات والمزامنة'}
-              title={
-                syncStatus === 'synced'
-                  ? isEn
-                    ? 'Synced'
-                    : 'متزامن'
-                  : isEn
-                    ? 'Settings'
-                    : 'الإعدادات'
-              }
-            >
-              {user && isOnline && syncStatus === 'synced' ? (
-                <Cloud className="w-4 h-4" />
-              ) : user && !isOnline ? (
-                <CloudOff className="w-4 h-4 text-amber-500" />
-              ) : (
-                <Settings className="w-4 h-4" />
-              )}
-            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label={isEn ? 'Cloud Sync' : 'حالة المزامنة'}
+                title={syncStatus === 'synced' ? (isEn ? 'Synced' : 'متزامن') : isEn ? 'Cloud Sync' : 'المزامنة'}
+              >
+                {isOnline && syncStatus === 'synced' ? (
+                  <Cloud className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                ) : !isOnline ? (
+                  <CloudOff className="w-4 h-4 text-amber-500" />
+                ) : (
+                  <Cloud className="w-4 h-4 text-slate-400" />
+                )}
+              </button>
+            )}
           </div>
+        </div>
+
+        {/* Horizontally Scrollable & Swipeable Pages Strip */}
+        <div className="relative border-t border-slate-100 dark:border-slate-800/80">
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-white/95 dark:from-slate-900/95 to-transparent z-10 md:hidden" />
+          <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-white/95 dark:from-slate-900/95 to-transparent z-10 md:hidden" />
+          <nav
+            ref={navScrollRef}
+            onWheel={handleNavWheel}
+            aria-label={isEn ? 'Pages Navigation' : 'شريط الصفحات'}
+            className="max-w-7xl mx-auto px-3 sm:px-5 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-mandatory touch-pan-x"
+          >
+            {navItems.map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  ref={(el) => {
+                    tabBtnRefs.current[id] = el;
+                  }}
+                  type="button"
+                  onClick={() => navigate(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 snap-center transition-all ${
+                    active
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
@@ -253,7 +269,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-4 pb-24 md:pb-8 space-y-4">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-4 pb-20 md:pb-8 space-y-4">
         {showBackupReminder && (
           <div className="rounded-2xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
             <span className="text-teal-900 dark:text-teal-100 leading-relaxed">
@@ -304,118 +320,6 @@ export default function App() {
         {tab === 'settings' && <SettingsView />}
       </main>
 
-      {/* Fixed Mobile Bottom Navigation */}
-      <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe no-print"
-        aria-label="Mobile Navigation"
-      >
-        <div className="grid grid-cols-5 h-14">
-          {(
-            [
-              { id: 'home', label: isEn ? 'Home' : 'الرئيسية', icon: Home },
-              { id: 'plan', label: isEn ? 'Plan' : 'الخطة', icon: CalendarDays },
-              { id: 'visits', label: isEn ? 'Visit' : 'زيارة', icon: Stethoscope },
-              { id: 'doctors', label: isEn ? 'Doctors' : 'الأطباء', icon: Users },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => navigate(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-                  active
-                    ? 'text-teal-700 dark:text-teal-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
-              isMoreActive
-                ? 'text-teal-700 dark:text-teal-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Menu className="w-5 h-5" />
-            <span>{isEn ? 'More' : 'المزيد'}</span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Mobile "More" Bottom Sheet */}
-      <Modal
-        open={moreOpen}
-        onClose={() => setMoreOpen(false)}
-        title={isEn ? 'More Sections' : 'أقسام إضافية'}
-        maxWidth="max-w-sm"
-      >
-        <div className="space-y-2">
-          {(
-            [
-              {
-                id: 'orders' as TabId,
-                label: isEn ? 'Orders & Bonus Calculator' : 'الطلبيات وحاسبة البونص',
-                icon: ShoppingBag,
-              },
-              {
-                id: 'library' as TabId,
-                label: isEn ? 'Scientific Library' : 'المكتبة العلمية والدراسات',
-                icon: BookOpen,
-              },
-              {
-                id: 'map' as TabId,
-                label: isEn ? 'Field Map & Routes' : 'الخريطة والمسار الميداني',
-                icon: MapPin,
-              },
-              {
-                id: 'settings' as TabId,
-                label: isEn ? 'Settings, Cloud Sync & Backup' : 'الإعدادات، السحابة والمحذوفات',
-                icon: Settings,
-              },
-            ]
-          ).map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => navigate(id)}
-                className={`w-full min-h-[48px] flex items-center gap-3 px-4 rounded-2xl text-sm font-semibold border transition-colors ${
-                  active
-                    ? 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              setReportOpen(true);
-            }}
-            className="w-full min-h-[48px] flex items-center gap-3 px-4 rounded-2xl text-sm font-semibold border bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700"
-          >
-            <FileText className="w-5 h-5 shrink-0 text-teal-700 dark:text-teal-400" />
-            <span>{isEn ? 'Supervisor Report Card' : 'بطاقة التقرير اليومي / الشهري'}</span>
-          </button>
-          <div className="pt-2">
-            <PWAInstallButton lang={data.settings.lang} variant="menuItem" />
-          </div>
-        </div>
-      </Modal>
-
       {/* Floating Quick-Visit Action Button */}
       {tab !== 'visits' && (
         <button
@@ -424,7 +328,7 @@ export default function App() {
             setQuickSearch('');
             setQuickOpen(true);
           }}
-          className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-20 inline-flex items-center gap-2 min-h-[48px] px-4 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-lg transition-transform no-print"
+          className="fixed bottom-5 left-4 md:bottom-6 md:left-6 z-20 inline-flex items-center gap-2 min-h-[48px] px-4 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-lg transition-transform no-print"
           aria-label={isEn ? 'Quick visit' : 'زيارة سريعة'}
         >
           <Plus className="w-5 h-5" />
@@ -517,7 +421,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs sm:text-sm font-semibold shadow-xl text-center no-print"
+          className="fixed bottom-5 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs sm:text-sm font-semibold shadow-xl text-center no-print"
         >
           {toast}
         </div>

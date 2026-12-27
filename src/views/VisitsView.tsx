@@ -49,12 +49,17 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const [vUnits, setVUnits] = useState('0');
   const [vNotes, setVNotes] = useState('');
   const [listening, setListening] = useState(false);
+  const [interimText, setInterimText] = useState('');
   const [printOpen, setPrintOpen] = useState(false);
   const [restoreOnDelete, setRestoreOnDelete] = useState(true);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [visitSearch, setVisitSearch] = useState('');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
+  const notesRef = useRef<HTMLTextAreaElement | null>(null);
+  const manualStopRef = useRef(false);
+  const lastFinalChunkRef = useRef('');
+  const langIdxRef = useRef(0);
 
   const visibleDoctors = useMemo(() => {
     const hidden = new Set(data.settings.hiddenSpecialties || []);
@@ -87,63 +92,191 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
     if (!vProduct && data.products.length) setVProduct(data.products[0].name);
   }, [data.products, vProduct]);
 
+  useEffect(() => {
+    return () => {
+      manualStopRef.current = true;
+      try {
+        recognitionRef.current?.abort?.();
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const stopDictation = () => {
+    manualStopRef.current = true;
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    setListening(false);
+    setInterimText('');
+  };
+
   const toggleDictation = () => {
+    type SpeechRecInstance = {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      maxAlternatives?: number;
+      onresult: (e: {
+        resultIndex?: number;
+        results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+      }) => void;
+      onerror: (e: { error?: string }) => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+      abort?: () => void;
+    };
     const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: (e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void;
-        onerror: () => void;
-        onend: () => void;
-        start: () => void;
-        stop: () => void;
-      };
+      SpeechRecognition?: new () => SpeechRecInstance;
+      webkitSpeechRecognition?: new () => SpeechRecInstance;
     };
 
     if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
+      stopDictation();
       return;
     }
 
     const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      showToast(isEn ? 'Voice dictation not supported here.' : 'الإملاء الصوتي غير مدعوم في هذا المتصفح.');
+      notesRef.current?.focus();
+      showToast(
+        isEn
+          ? 'Browser voice dictation unavailable — use the microphone icon on your phone keyboard.'
+          : 'الإملاء المباشر غير مدعوم هنا — اضغط أيقونة الميكروفون في لوحة مفاتيح هاتفك.'
+      );
       return;
     }
 
-    try {
-      const rec = new SpeechCtor();
-      rec.lang = isEn ? 'en-US' : 'ar-IQ';
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
-        if (transcript) setVNotes((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      };
-      rec.onerror = () => {
-        setListening(false);
-        showToast(isEn ? 'Voice capture error.' : 'تعذر التقاط الصوت — تأكد من إذن الميكروفون.');
-      };
-      rec.onend = () => setListening(false);
-      recognitionRef.current = rec;
-      setListening(true);
-      rec.start();
-    } catch {
-      setListening(false);
-      showToast(isEn ? 'Could not start microphone.' : 'تعذر تشغيل الميكروفون.');
+    if (!window.isSecureContext) {
+      showToast(
+        isEn
+          ? 'Microphone requires a secure HTTPS connection.'
+          : 'الميكروفون يتطلب اتصالاً آمناً (HTTPS).'
+      );
+      return;
     }
+
+    const langs = isEn ? ['en-US', 'en'] : ['ar-SA', 'ar-IQ', 'ar-EG', 'ar'];
+    manualStopRef.current = false;
+    lastFinalChunkRef.current = '';
+    langIdxRef.current = 0;
+
+    const startWithLang = (idx: number) => {
+      try {
+        const rec = new SpeechCtor();
+        rec.lang = langs[idx];
+        rec.continuous = true;
+        rec.interimResults = true;
+        if ('maxAlternatives' in rec) rec.maxAlternatives = 1;
+
+        rec.onresult = (e) => {
+          const startIdx = typeof e.resultIndex === 'number' ? e.resultIndex : 0;
+          let finalAdded = '';
+          let liveInterim = '';
+          for (let i = startIdx; i < e.results.length; i++) {
+            const res = e.results[i];
+            const text = (res?.[0]?.transcript || '').trim();
+            if (!text) continue;
+            if (res.isFinal) {
+              if (text !== lastFinalChunkRef.current) {
+                finalAdded = finalAdded ? `${finalAdded} ${text}` : text;
+                lastFinalChunkRef.current = text;
+              }
+            } else {
+              liveInterim = liveInterim ? `${liveInterim} ${text}` : text;
+            }
+          }
+          if (finalAdded) {
+            setVNotes((prev) => (prev.trim() ? `${prev.trim()} ${finalAdded}` : finalAdded));
+          }
+          setInterimText(liveInterim);
+        };
+
+        rec.onerror = (e) => {
+          if (recognitionRef.current !== rec) return;
+          const code = e?.error || '';
+          if (code === 'aborted' && manualStopRef.current) {
+            setListening(false);
+            setInterimText('');
+            return;
+          }
+          if (code === 'language-not-supported' && idx + 1 < langs.length) {
+            langIdxRef.current = idx + 1;
+            recognitionRef.current = null;
+            try {
+              rec.abort?.();
+            } catch {
+              // Ignore abort errors
+            }
+            startWithLang(idx + 1);
+            return;
+          }
+          setListening(false);
+          setInterimText('');
+          manualStopRef.current = true;
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            showToast(
+              isEn
+                ? 'Microphone permission denied. Enable it in browser/app settings.'
+                : 'تم رفض إذن الميكروفون — فعّله من إعدادات المتصفح أو الهاتف.'
+            );
+          } else if (code === 'audio-capture') {
+            showToast(
+              isEn
+                ? 'No microphone detected on this device.'
+                : 'لم يتم العثور على ميكروفون متاح في هذا الجهاز.'
+            );
+          } else if (code === 'no-speech') {
+            showToast(
+              isEn
+                ? 'No speech heard — try speaking closer to the mic.'
+                : 'لم يُسمَع صوت — اقترب من الميكروفون وتحدث بوضوح.'
+            );
+          } else if (code === 'network') {
+            notesRef.current?.focus();
+            showToast(
+              isEn
+                ? 'Dictation needs internet — or use your keyboard microphone.'
+                : 'الإملاء يحتاج إنترنت — يمكنك أيضاً استخدام ميكروفون الكيبورد.'
+            );
+          } else {
+            showToast(
+              isEn
+                ? 'Voice capture stopped. Try again or use keyboard mic.'
+                : 'توقف الإملاء الصوتي — أعد المحاولة أو استخدم ميكروفون الكيبورد.'
+            );
+          }
+        };
+
+        rec.onend = () => {
+          if (recognitionRef.current !== rec) return;
+          setInterimText('');
+          setListening(false);
+          recognitionRef.current = null;
+        };
+
+        recognitionRef.current = rec;
+        setListening(true);
+        setInterimText('');
+        rec.start();
+      } catch {
+        setListening(false);
+        setInterimText('');
+        showToast(
+          isEn
+            ? 'Could not start microphone. Try again.'
+            : 'تعذر تشغيل الميكروفون — أعد المحاولة أو استخدم ميكروفون الكيبورد.'
+        );
+      }
+    };
+
+    startWithLang(0);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -371,6 +504,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
               </button>
             </div>
             <textarea
+              ref={notesRef}
               rows={3}
               value={vNotes}
               onChange={(e) => setVNotes(e.target.value)}
@@ -381,6 +515,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
               }
               className="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm outline-none focus:border-teal-600"
             />
+            {listening && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse shrink-0" />
+                <span className="truncate">
+                  {interimText || (isEn ? 'Listening... speak now' : 'جاري الاستماع... تحدث الآن ثم اضغط إيقاف')}
+                </span>
+              </p>
+            )}
           </div>
 
           {/* Step 4: Save Button firmly at the bottom after all inputs */}
