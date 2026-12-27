@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
+  ChevronDown,
   Download,
   Edit3,
   ExternalLink,
@@ -8,6 +9,7 @@ import {
   LocateFixed,
   MapPin,
   MessageCircle,
+  MoreHorizontal,
   Phone,
   Plus,
   Printer,
@@ -21,6 +23,7 @@ import type { ClassOption, ColorOption, Doctor, DoctorSortMode } from '../types'
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   buildDoctorWhatsAppText,
+  daysBetween,
   extractExactCoords,
   getDoctorMapsUrl,
   getLocalToday,
@@ -101,6 +104,9 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   const [queryText, setQueryText] = useState('');
   const [sortBy, setSortBy] = useState<DoctorSortMode>(data.settings.doctorSort || 'default');
   const [classFilter, setClassFilter] = useState('');
+  const [specFilter, setSpecFilter] = useState('');
+  const [visitFilter, setVisitFilter] = useState<'all' | 'never' | 'overdue'>('all');
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [resolving, setResolving] = useState(false);
@@ -134,10 +140,27 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
     [data.settings.hiddenSpecialties]
   );
 
+  const specialties = useMemo(() => {
+    const s = new Set<string>();
+    data.doctors.forEach((d) => {
+      const sp = (d.specialty || '').trim();
+      if (sp && !hiddenSpecs.has(sp)) s.add(sp);
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'ar'));
+  }, [data.doctors, hiddenSpecs]);
+
+  const revisitLimit = Number(data.settings.revisitDays || 14);
+
   const filteredDoctors = useMemo(() => {
     const list = data.doctors.filter((d) => {
       if (hiddenSpecs.has((d.specialty || 'غير محدد').trim())) return false;
       if (classFilter && (d.cls || '') !== classFilter) return false;
+      if (specFilter && (d.specialty || '').trim() !== specFilter) return false;
+      if (visitFilter === 'never' && (d.lastVisit || Number(d.visits || 0) > 0)) return false;
+      if (visitFilter === 'overdue') {
+        if (!d.lastVisit) return true;
+        if (daysBetween(d.lastVisit, today) <= revisitLimit) return false;
+      }
       if (!queryText.trim()) return true;
       return matchesSmartSearch(
         [
@@ -169,7 +192,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       sorted.sort((a, b) => (a.lastVisit || '').localeCompare(b.lastVisit || ''));
     }
     return sorted;
-  }, [data.doctors, hiddenSpecs, classFilter, queryText, sortBy]);
+  }, [data.doctors, hiddenSpecs, classFilter, specFilter, visitFilter, today, revisitLimit, queryText, sortBy]);
 
   const hiddenCount = data.doctors.filter((d) =>
     hiddenSpecs.has((d.specialty || 'غير محدد').trim())
@@ -416,15 +439,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   : ` (${hiddenCount} مخفي حسب الاختصاص)`)}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={openAdd}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{isEn ? 'Add Doctor' : 'إضافة طبيب'}</span>
-            </button>
+          <div className="flex items-center gap-2 relative">
             <input
               ref={fileRef}
               type="file"
@@ -434,54 +449,125 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
             />
             <button
               type="button"
-              onClick={() => fileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+              onClick={openAdd}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold"
             >
-              <Upload className="w-4 h-4" />
-              <span>{isEn ? 'Import' : 'استيراد Excel'}</span>
+              <Plus className="w-4 h-4" />
+              <span>{isEn ? 'Add Doctor' : 'إضافة طبيب'}</span>
             </button>
-            <button
-              type="button"
-              onClick={downloadDoctorsTemplate}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-              title={isEn ? 'Download Excel template' : 'تحميل قالب Excel'}
-            >
-              <Download className="w-4 h-4" />
-              <span className="hidden sm:inline">{isEn ? 'Template' : 'قالب'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span className="hidden sm:inline">Excel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrintOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Printer className="w-4 h-4" />
-              <span className="hidden sm:inline">PDF</span>
-            </button>
-            {data.doctors.length > 0 && (
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setClearOpen(true)}
-                className="inline-flex items-center justify-center min-w-[42px] min-h-[42px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                title={isEn ? 'Clear all doctors' : 'مسح جميع الأطباء'}
-                aria-label={isEn ? 'Clear all doctors' : 'مسح جميع الأطباء'}
+                onClick={() => setToolsOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                <Trash2 className="w-4 h-4" />
+                <MoreHorizontal className="w-4 h-4" />
+                <span>{isEn ? 'Tools' : 'أدوات'}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
               </button>
-            )}
+              {toolsOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setToolsOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute left-0 mt-1.5 w-48 z-30 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 space-y-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        fileRef.current?.click();
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      <Upload className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                      <span>{isEn ? 'Import Excel' : 'استيراد Excel'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        downloadDoctorsTemplate();
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      <Download className="w-4 h-4 text-slate-500" />
+                      <span>{isEn ? 'Download template' : 'تحميل قالب Excel'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        handleExport();
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-emerald-700 dark:text-emerald-400"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>{isEn ? 'Export Excel' : 'تصدير Excel'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        setPrintOpen(true);
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      <Printer className="w-4 h-4 text-slate-500" />
+                      <span>{isEn ? 'Print PDF' : 'طباعة PDF'}</span>
+                    </button>
+                    {data.doctors.length > 0 && (
+                      <div className="pt-1 mt-1 border-t border-slate-200 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsOpen(false);
+                            setClearOpen(true);
+                          }}
+                          className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>{isEn ? 'Clear all doctors' : 'مسح جميع الأطباء'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Search + Sort + Class filter */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="relative sm:col-span-6">
+        {/* Quick Visit Status Filter Chips */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['all', isEn ? 'All' : 'الكل'],
+              ['never', isEn ? 'Never visited' : 'لم يُزاروا'],
+              ['overdue', isEn ? `Overdue (>${revisitLimit}d)` : `متأخرون (+${revisitLimit}ي)`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setVisitFilter(id)}
+              className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                visitFilter === id
+                  ? id === 'all'
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-rose-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Search + Specialty + Class + Sort */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <div className="relative sm:col-span-5">
             <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" />
             <input
               type="search"
@@ -489,19 +575,33 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
               onChange={(e) => setQueryText(e.target.value)}
               placeholder={
                 isEn
-                  ? 'Search name, pharmacy, street, specialty...'
-                  : 'ابحث باسم الطبيب، الصيدلية، المنطقة أو الاختصاص...'
+                  ? 'Search name, pharmacy, street...'
+                  : 'بحث ذكي بالاسم، الصيدلية، المنطقة...'
               }
-              className="w-full min-h-[44px] pr-9 pl-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm outline-none focus:border-teal-600"
+              className="w-full min-h-[42px] pr-9 pl-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm outline-none focus:border-teal-600"
             />
           </div>
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2">
+            <select
+              value={specFilter}
+              onChange={(e) => setSpecFilter(e.target.value)}
+              className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+            >
+              <option value="">{isEn ? 'All specialties' : 'كل الاختصاصات'}</option>
+              {specialties.map((sp) => (
+                <option key={sp} value={sp}>
+                  {sp}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:col-span-2">
             <select
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+              className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
             >
-              <option value="">{isEn ? 'All classes' : 'كل الأصناف (Class)'}</option>
+              <option value="">{isEn ? 'All classes' : 'كل الأصناف'}</option>
               {data.classOptions
                 .filter((c) => c.value)
                 .map((c) => (
@@ -519,7 +619,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                 setSortBy(next);
                 updateSettings({ doctorSort: next });
               }}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+              className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
             >
               <option value="default">{isEn ? 'Default order' : 'الترتيب الافتراضي'}</option>
               <option value="name">{isEn ? 'Name (A-Z)' : 'حسب الاسم'}</option>
@@ -800,224 +900,241 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
         )}
       </Modal>
 
-      {/* Add/Edit Doctor Modal */}
+      {/* Add/Edit Doctor Modal (cleanly grouped into 3 fieldsets) */}
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={form.id ? (isEn ? 'Edit Doctor' : 'تعديل بيانات الطبيب') : isEn ? 'Add Doctor' : 'إضافة طبيب جديد'}
         maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleSaveDoctor} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Doctor name *' : 'اسم الطبيب *'}
-              </label>
-              <input
-                type="text"
-                required
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="د. ..."
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Specialty' : 'الاختصاص'}
-              </label>
-              <input
-                type="text"
-                value={form.specialty}
-                onChange={(e) => setForm({ ...form, specialty: e.target.value })}
-                placeholder={isEn ? 'Cardiology, Pediatrics...' : 'باطنية، أطفال، قلبية...'}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Pharmacy' : 'اسم الصيدلية'}
-              </label>
-              <input
-                type="text"
-                value={form.pharmacy}
-                onChange={(e) => setForm({ ...form, pharmacy: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'District / City' : 'القضاء / المدينة'}
-              </label>
-              <input
-                type="text"
-                value={form.district}
-                onChange={(e) => setForm({ ...form, district: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Main street / Zone' : 'المنطقة / الشارع الرئيسي'}
-              </label>
-              <input
-                type="text"
-                value={form.mainStreet}
-                onChange={(e) => setForm({ ...form, mainStreet: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Sub-street / Landmark' : 'الشارع الفرعي / أقرب نقطة'}
-              </label>
-              <input
-                type="text"
-                value={form.subStreet}
-                onChange={(e) => setForm({ ...form, subStreet: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
+        <form onSubmit={handleSaveDoctor} className="space-y-4">
+          <fieldset className="space-y-2.5">
+            <legend className="text-xs font-bold text-teal-800 dark:text-teal-300">
+              {isEn ? 'Basic info' : 'المعلومات الأساسية'}
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {isEn ? 'Class' : 'الصنف (Class)'}
+                  {isEn ? 'Doctor name *' : 'اسم الطبيب *'}
                 </label>
+                <input
+                  type="text"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="د. ..."
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Specialty' : 'الاختصاص'}
+                </label>
+                <input
+                  type="text"
+                  value={form.specialty}
+                  onChange={(e) => setForm({ ...form, specialty: e.target.value })}
+                  placeholder={isEn ? 'Cardiology, Pediatrics...' : 'باطنية، أطفال، قلبية...'}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    {isEn ? 'Class' : 'الصنف (Class)'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditClassesOpen(true)}
+                    className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                  >
+                    {isEn ? 'Edit list' : 'تعديل القائمة'}
+                  </button>
+                </div>
+                <select
+                  value={form.cls}
+                  onChange={(e) => setForm({ ...form, cls: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                >
+                  {data.classOptions.map((c) => (
+                    <option key={c.value || 'empty'} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    {isEn ? 'Personality color' : 'لون الطبيب (شخصيته)'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditColorsOpen(true)}
+                    className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                  >
+                    {isEn ? 'Edit list' : 'تعديل القائمة'}
+                  </button>
+                </div>
+                <select
+                  value={form.color}
+                  onChange={(e) => setForm({ ...form, color: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                >
+                  <option value="">{isEn ? 'Not set' : 'غير محدد'}</option>
+                  {data.colorOptions.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <legend className="text-xs font-bold text-teal-800 dark:text-teal-300">
+              {isEn ? 'Clinic & contact' : 'الصيدلية والتواصل'}
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Pharmacy' : 'اسم الصيدلية'}
+                </label>
+                <input
+                  type="text"
+                  value={form.pharmacy}
+                  onChange={(e) => setForm({ ...form, pharmacy: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Secretary phone' : 'هاتف السكرتير'}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={form.workPhone}
+                  onChange={(e) => setForm({ ...form, workPhone: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono text-left"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Personal phone' : 'الهاتف الشخصي'}
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono text-left"
+                />
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <legend className="text-xs font-bold text-teal-800 dark:text-teal-300">
+              {isEn ? 'Location & Google Maps' : 'الموقع والخريطة'}
+            </legend>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'District / City' : 'القضاء / المدينة'}
+                </label>
+                <input
+                  type="text"
+                  value={form.district}
+                  onChange={(e) => setForm({ ...form, district: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Main street / Zone' : 'الشارع الرئيسي / المنطقة'}
+                </label>
+                <input
+                  type="text"
+                  value={form.mainStreet}
+                  onChange={(e) => setForm({ ...form, mainStreet: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Sub-street / Landmark' : 'أقرب نقطة دالة'}
+                </label>
+                <input
+                  type="text"
+                  value={form.subStreet}
+                  onChange={(e) => setForm({ ...form, subStreet: e.target.value })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {isEn ? 'Google Maps link or coordinates' : 'رابط خرائط كوكل أو الإحداثيات'}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={form.mapLink}
+                onChange={(e) => setForm({ ...form, mapLink: e.target.value })}
+                placeholder="https://maps.app.goo.gl/...  or  33.3406,44.4009"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-left"
+              />
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setEditClassesOpen(true)}
-                  className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                  onClick={handleCaptureGps}
+                  disabled={gpsLoading}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-60"
                 >
-                  {isEn ? 'Edit list' : 'تعديل القائمة'}
-                </button>
-              </div>
-              <select
-                value={form.cls}
-                onChange={(e) => setForm({ ...form, cls: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              >
-                {data.classOptions.map((c) => (
-                  <option key={c.value || 'empty'} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {isEn ? 'Personality color' : 'لون الطبيب (شخصيته)'}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setEditColorsOpen(true)}
-                  className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                >
-                  {isEn ? 'Edit list' : 'تعديل القائمة'}
-                </button>
-              </div>
-              <select
-                value={form.color}
-                onChange={(e) => setForm({ ...form, color: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              >
-                <option value="">{isEn ? 'Not set' : 'غير محدد'}</option>
-                {data.colorOptions.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Work / Secretary phone' : 'هاتف العمل (السكرتير)'}
-              </label>
-              <input
-                type="tel"
-                dir="ltr"
-                value={form.workPhone}
-                onChange={(e) => setForm({ ...form, workPhone: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono text-left"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Personal phone' : 'هاتف الطبيب الشخصي'}
-              </label>
-              <input
-                type="tel"
-                dir="ltr"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono text-left"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              {isEn ? 'Google Maps link or coordinates' : 'رابط خرائط كوكل أو الإحداثيات'}
-            </label>
-            <input
-              type="text"
-              dir="ltr"
-              value={form.mapLink}
-              onChange={(e) => setForm({ ...form, mapLink: e.target.value })}
-              placeholder="https://maps.app.goo.gl/...  or  33.3406,44.4009"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-left"
-            />
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleCaptureGps}
-                disabled={gpsLoading}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-60"
-              >
-                <LocateFixed className="w-3.5 h-3.5 text-teal-700" />
-                <span>
-                  {gpsLoading
-                    ? isEn
-                      ? 'Locating...'
-                      : 'جاري التحديد...'
-                    : isEn
-                      ? 'Use my GPS'
-                      : 'التقاط موقعي الحالي (GPS)'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleResolveLink()}
-                disabled={resolving || !form.mapLink.trim()}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-sky-300 dark:border-sky-800 text-xs font-semibold text-sky-700 dark:text-sky-300 disabled:opacity-50"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>
-                  {resolving
-                    ? isEn
-                      ? 'Resolving...'
-                      : 'جاري الفك...'
-                    : isShortMapsUrl(form.mapLink)
+                  <LocateFixed className="w-3.5 h-3.5 text-teal-700" />
+                  <span>
+                    {gpsLoading
                       ? isEn
-                        ? 'Expand short link'
-                        : 'فك الرابط المختصر تلقائياً'
+                        ? 'Locating...'
+                        : 'جاري التحديد...'
                       : isEn
-                        ? 'Extract coordinates'
-                        : 'استخراج الإحداثيات'}
-                </span>
-              </button>
-              {form.coords && (
-                <span className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
-                  ✓ {form.coords}
-                </span>
-              )}
+                        ? 'Use my GPS'
+                        : 'التقاط موقعي الحالي (GPS)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleResolveLink()}
+                  disabled={resolving || !form.mapLink.trim()}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-sky-300 dark:border-sky-800 text-xs font-semibold text-sky-700 dark:text-sky-300 disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {resolving
+                      ? isEn
+                        ? 'Resolving...'
+                        : 'جاري الفك...'
+                      : isShortMapsUrl(form.mapLink)
+                        ? isEn
+                          ? 'Expand short link'
+                          : 'فك الرابط المختصر تلقائياً'
+                        : isEn
+                          ? 'Extract coordinates'
+                          : 'استخراج الإحداثيات'}
+                  </span>
+                </button>
+                {form.coords && (
+                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
+                    ✓ {form.coords}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          </fieldset>
 
-          <div className="space-y-1">
+          <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
             <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {isEn ? 'Notes' : 'ملاحظات'}
             </label>

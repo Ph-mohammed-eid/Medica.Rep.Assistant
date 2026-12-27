@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
   Layers,
@@ -57,6 +57,7 @@ export const MapView: React.FC<MapViewProps> = ({
   const [resolving, setResolving] = useState(false);
   const [userPos, setUserPos] = useState<LatLng | null>(null);
   const [locatingUser, setLocatingUser] = useState(false);
+  const mapPanelRef = useRef<HTMLDivElement | null>(null);
 
   const hiddenSpecs = useMemo(
     () => new Set(data.settings.hiddenSpecialties || []),
@@ -406,7 +407,12 @@ export const MapView: React.FC<MapViewProps> = ({
                 <button
                   key={d.id}
                   type="button"
-                  onClick={() => setSelectedId(d.id)}
+                  onClick={() => {
+                    setSelectedId(d.id);
+                    if (window.innerWidth < 1024) {
+                      mapPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }}
                   className={`w-full text-right p-3 rounded-xl border transition-colors ${
                     active
                       ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-500 dark:border-teal-600'
@@ -445,7 +451,10 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
 
         {/* Map panel */}
-        <div className="lg:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+        <div
+          ref={mapPanelRef}
+          className="lg:col-span-8 scroll-mt-16 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col"
+        >
           {!selectedDoctor ? (
             <div className="flex-1 min-h-[300px] flex flex-col items-center justify-center p-6 text-center text-slate-500 dark:text-slate-400">
               <MapPin className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-2" />

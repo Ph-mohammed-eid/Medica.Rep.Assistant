@@ -216,10 +216,14 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* KPI Overview Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onNavigate('plan')}
+          className="text-right rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-600/40 dark:hover:border-teal-500/40 p-4 flex flex-col justify-between gap-2 transition-colors"
+        >
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {isEn ? 'Target achieved' : 'تحقيق الهدف'}
           </span>
@@ -229,7 +233,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
           <span className="text-xs text-teal-700 dark:text-teal-400 tabular-nums">
             {totalSold} / {totalTarget} {isEn ? 'boxes' : 'علبة'}
           </span>
-        </div>
+        </button>
 
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-1">
@@ -252,7 +256,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
           </span>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onNavigate('visits')}
+          className="text-right rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-600/40 dark:hover:border-teal-500/40 p-4 flex flex-col justify-between gap-2 transition-colors"
+        >
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {isEn ? 'Today’s progress' : 'إنجاز اليوم'}
           </span>
@@ -262,7 +270,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
           <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {isEn ? 'Plan done' : 'خطة مكتملة'}: {dailyPlansDone}/{dailyPlans.length}
           </span>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -304,119 +312,202 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
         </button>
       </section>
 
-      {/* Daily Plan Cards */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              {isEn ? 'Today’s Visit Plan' : 'خطة اليوم'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {isEn
-                ? 'Quick access to log visits, view maps, and mark progress.'
-                : 'سجّل الزيارة أو افتح الموقع مباشرةً من قائمة اليوم.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('plan')}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            {isEn ? 'Manage Plan' : 'إدارة الخطة'}
-          </button>
-        </div>
+      {/* Quick Shortcuts Strip */}
+      <section className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          type="button"
+          onClick={() => onNavigate('visits')}
+          className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+        >
+          <PenSquare className="w-3.5 h-3.5" />
+          <span>{isEn ? 'Log Visit' : 'تسجيل زيارة'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('orders')}
+          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500/50 text-slate-800 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0"
+        >
+          {isEn ? 'Orders & Debts' : 'الطلبيات والديون'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('doctors')}
+          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500/50 text-slate-800 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0"
+        >
+          {isEn ? 'Doctors' : 'دليل الأطباء'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('map')}
+          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500/50 text-slate-800 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+        >
+          <MapPin className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+          <span>{isEn ? 'Field Map' : 'الخريطة القريبة'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('library')}
+          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500/50 text-slate-800 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0"
+        >
+          {isEn ? 'Library' : 'المكتبة العلمية'}
+        </button>
+      </section>
 
-        {dailyPlans.length === 0 ? (
-          <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-            <CalendarCheck2 className="w-7 h-7 mx-auto mb-2 opacity-50" />
-            <p>
-              {isEn
-                ? 'No visits scheduled for today yet.'
-                : 'لا توجد زيارات مجدولة في خطة اليوم بعد.'}
-            </p>
+      {/* Daily Plan Cards + Immediate Alerts */}
+      <section className={`grid grid-cols-1 ${alerts.length > 0 ? 'xl:grid-cols-12' : ''} gap-4`}>
+        <div
+          className={`${alerts.length > 0 ? 'xl:col-span-8' : ''} rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5`}
+        >
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Today’s Visit Plan' : 'خطة اليوم'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {isEn
+                  ? 'Quick access to log visits, view maps, and mark progress.'
+                  : 'سجّل الزيارة أو افتح الموقع مباشرةً من قائمة اليوم.'}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('plan')}
-              className="mt-3 min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
-              {isEn ? 'Add to Plan' : 'إضافة للخطة'}
+              {isEn ? 'Manage Plan' : 'إدارة الخطة'}
             </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {dailyPlans.map((entry) => {
-              const doc = data.doctors.find(
-                (d) => d.id === entry.doctorId || d.name === entry.doctor
-              );
-              return (
-                <div
-                  key={entry.id}
-                  className={`rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 transition-opacity ${
-                    entry.done ? 'opacity-65' : ''
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        {entry.doctor}
-                      </h3>
-                      <span
-                        className={`text-xs font-semibold shrink-0 ${
-                          entry.done
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-teal-700 dark:text-teal-400'
-                        }`}
-                      >
-                        {entry.done ? (isEn ? 'Done' : 'مكتملة') : isEn ? 'Pending' : 'مجدولة'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {[doc?.specialty, doc?.pharmacy, entry.product]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      {entry.samples ? ` · ${entry.samples} ${isEn ? 'samples' : 'عينات'}` : ''}
-                    </p>
-                    {entry.note && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed pt-1">
-                        {entry.note}
-                      </p>
-                    )}
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    {doc && (
+          {dailyPlans.length === 0 ? (
+            <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+              <CalendarCheck2 className="w-7 h-7 mx-auto mb-2 opacity-50" />
+              <p>
+                {isEn
+                  ? 'No visits scheduled for today yet.'
+                  : 'لا توجد زيارات مجدولة في خطة اليوم بعد.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('plan')}
+                className="mt-3 min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              >
+                {isEn ? 'Add to Plan' : 'إضافة للخطة'}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {dailyPlans.map((entry) => {
+                const doc = data.doctors.find(
+                  (d) => d.id === entry.doctorId || d.name === entry.doctor
+                );
+                return (
+                  <div
+                    key={entry.id}
+                    className={`rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between gap-3 transition-opacity ${
+                      entry.done ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {entry.doctor}
+                        </h3>
+                        <span
+                          className={`text-xs font-semibold shrink-0 ${
+                            entry.done
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-teal-700 dark:text-teal-400'
+                          }`}
+                        >
+                          {entry.done ? (isEn ? 'Done' : 'مكتملة') : isEn ? 'Pending' : 'مجدولة'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {[doc?.specialty, doc?.pharmacy, entry.product]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        {entry.samples ? ` · ${entry.samples} ${isEn ? 'samples' : 'عينات'}` : ''}
+                      </p>
+                      {entry.note && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed pt-1">
+                          {entry.note}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      {doc && (
+                        <button
+                          type="button"
+                          onClick={() => onQuickVisit(doc)}
+                          className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+                        >
+                          <PenSquare className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Log' : 'زيارة'}</span>
+                        </button>
+                      )}
+                      {doc && (
+                        <a
+                          href={getDoctorMapsUrl(doc, data.settings.defaultDistrict)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Map' : 'الموقع'}</span>
+                        </a>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onQuickVisit(doc)}
-                        className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+                        onClick={() => upsertPlanEntry({ ...entry, done: !entry.done })}
+                        className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 ms-auto"
                       >
-                        <PenSquare className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Log' : 'زيارة'}</span>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{entry.done ? (isEn ? 'Undo' : 'إعادة') : isEn ? 'Done' : 'تم'}</span>
                       </button>
-                    )}
-                    {doc && (
-                      <a
-                        href={getDoctorMapsUrl(doc, data.settings.defaultDistrict)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Map' : 'الموقع'}</span>
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => upsertPlanEntry({ ...entry, done: !entry.done })}
-                      className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 ms-auto"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{entry.done ? (isEn ? 'Undo' : 'إعادة') : isEn ? 'Done' : 'تم'}</span>
-                    </button>
+                    </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Alerts Section (promoted right next to Today's Plan) */}
+        {alerts.length > 0 && (
+          <div className="xl:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-col">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Urgent Alerts' : 'تنبيهات مهمة'} ({alerts.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('orders')}
+                className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+              >
+                {isEn ? 'Orders' : 'الطلبيات'}
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              {alerts.map((a, i) => (
+                <div key={i} className="py-2.5 flex items-start justify-between gap-2 text-xs">
+                  <span className="text-slate-800 dark:text-slate-200 tabular-nums leading-relaxed">
+                    {a.text}
+                  </span>
+                  <span
+                    className={`font-semibold shrink-0 whitespace-nowrap ${
+                      a.tone === 'rose'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : a.tone === 'amber'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-sky-700 dark:text-sky-400'
+                    }`}
+                  >
+                    {a.kind}
+                  </span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
           </div>
         )}
       </section>
@@ -467,47 +558,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ onNavigate, onQuickVisit }) 
           </h2>
           <BreakdownBarChart items={classCoverageItems} isEn={isEn} />
         </div>
-      </section>
-
-      {/* Alerts Section */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            {isEn ? 'Inventory & Due Alerts' : 'تنبيهات المخزون والاستحقاق'}
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate('orders')}
-            className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-          >
-            {isEn ? 'View orders' : 'عرض الطلبيات'}
-          </button>
-        </div>
-
-        {alerts.length === 0 ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400 py-2">
-            {isEn ? 'No active alerts right now.' : 'لا توجد تنبيهات حالية.'}
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {alerts.map((a, i) => (
-              <div key={i} className="py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm">
-                <span className="text-slate-800 dark:text-slate-200 tabular-nums">{a.text}</span>
-                <span
-                  className={`font-semibold shrink-0 whitespace-nowrap ${
-                    a.tone === 'rose'
-                      ? 'text-rose-700 dark:text-rose-400'
-                      : a.tone === 'amber'
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-sky-700 dark:text-sky-400'
-                  }`}
-                >
-                  {a.kind}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* Never Visited Modal */}
