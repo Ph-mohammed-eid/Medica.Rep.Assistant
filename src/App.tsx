@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CalendarDays,
@@ -12,6 +12,7 @@ import {
   ShoppingBag,
   Stethoscope,
   Sun,
+  User,
   Users,
   WifiOff,
   X,
@@ -39,6 +40,11 @@ export default function App() {
   const [visitDoctor, setVisitDoctor] = useState<Doctor | null>(null);
   const [mapDoctor, setMapDoctor] = useState<Doctor | null>(null);
   const [backupDismissed, setBackupDismissed] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photoURL]);
 
   const navigate = (next: TabId) => {
     setTab(next);
@@ -83,8 +89,8 @@ export default function App() {
   if (!ready) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center gap-3">
-        <div className="w-14 h-14 rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-lg">
-          <Stethoscope className="w-7 h-7" />
+        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-700 to-teal-500 text-white flex items-center justify-center shadow-lg">
+          <User className="w-7 h-7" />
         </div>
         <h1 className="text-base font-bold text-slate-900 dark:text-slate-100">
           مساعد المندوب الدوائي
@@ -105,11 +111,19 @@ export default function App() {
             onClick={() => navigate('home')}
             className="flex items-center gap-2 min-w-0 shrink-0"
           >
-            <img
-              src="/pwa-192x192.png"
-              alt=""
-              className="w-8 h-8 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-            />
+            {user?.photoURL && !avatarFailed ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || ''}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-8 h-8 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-teal-700 to-teal-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <User className="w-4 h-4" />
+              </div>
+            )}
             <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
               {isEn ? 'MedRep Assistant' : 'مساعد المندوب'}
             </span>
