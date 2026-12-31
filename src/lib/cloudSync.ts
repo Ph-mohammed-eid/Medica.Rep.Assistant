@@ -11,15 +11,18 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import type {
-  Doctor,
-  LibraryCard,
-  Order,
-  PlanEntry,
-  Product,
-  TrashItem,
-  Visit,
-  WorkspaceData,
+import {
+  DEFAULT_HOME_SECTION_ORDER,
+  type Doctor,
+  type HomeSectionId,
+  type LibraryCard,
+  type Order,
+  type PlanEntry,
+  type Product,
+  type TabId,
+  type TrashItem,
+  type Visit,
+  type WorkspaceData,
 } from '../types';
 import { clampNum, truncateStr } from './utils';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -58,6 +61,25 @@ function toWorkspacePayload(data: WorkspaceData, uid: string, isCreate: boolean)
     hiddenSpecialties: (Array.isArray(s.hiddenSpecialties) ? s.hiddenSpecialties : [])
       .slice(0, 80)
       .map((sp) => truncateStr(sp, 120)),
+    startTab: [
+      'home',
+      'plan',
+      'visits',
+      'orders',
+      'library',
+      'doctors',
+      'map',
+      'settings',
+    ].includes(s.startTab || '')
+      ? s.startTab
+      : 'home',
+    homeSectionOrder: (
+      Array.isArray(s.homeSectionOrder) && s.homeSectionOrder.length
+        ? s.homeSectionOrder.filter((id) =>
+            ['morning', 'kpis', 'plan', 'alerts', 'charts'].includes(id)
+          )
+        : DEFAULT_HOME_SECTION_ORDER
+    ).slice(0, 5),
     colorOptions: (Array.isArray(data.colorOptions) ? data.colorOptions : []).slice(0, 20),
     classOptions: (Array.isArray(data.classOptions) ? data.classOptions : []).slice(0, 20),
     dailySummaryText: truncateStr(data.dailySummaryText, 6000),
@@ -95,6 +117,20 @@ function toDoctorPayload(d: Doctor, uid: string, isCreate: boolean) {
     visits: clampNum(d.visits, 0, 100000),
     updatedAt: serverTimestamp(),
   };
+  if (d.coordsPrecision === 'exact' || d.coordsPrecision === 'approx') {
+    payload.coordsPrecision = d.coordsPrecision;
+  }
+  if (
+    d.coordsSource === 'gps' ||
+    d.coordsSource === 'google_pin' ||
+    d.coordsSource === 'street_fallback' ||
+    d.coordsSource === 'manual'
+  ) {
+    payload.coordsSource = d.coordsSource;
+  }
+  if (typeof d.coordsAccuracyM === 'number' && Number.isFinite(d.coordsAccuracyM) && d.coordsAccuracyM >= 0) {
+    payload.coordsAccuracyM = clampNum(Math.round(d.coordsAccuracyM), 0, 100000);
+  }
   if (isCreate) payload.createdAt = serverTimestamp();
   return { id, payload };
 }
@@ -352,6 +388,24 @@ export async function fetchCloudWorkspace(uid: string): Promise<Partial<Workspac
               hiddenSpecialties: Array.isArray(userData.hiddenSpecialties)
                 ? userData.hiddenSpecialties
                 : [],
+              startTab: [
+                'home',
+                'plan',
+                'visits',
+                'orders',
+                'library',
+                'doctors',
+                'map',
+                'settings',
+              ].includes(userData.startTab)
+                ? (userData.startTab as TabId)
+                : 'home',
+              homeSectionOrder:
+                Array.isArray(userData.homeSectionOrder) && userData.homeSectionOrder.length
+                  ? (userData.homeSectionOrder.filter((id: string) =>
+                      ['morning', 'kpis', 'plan', 'alerts', 'charts'].includes(id)
+                    ) as HomeSectionId[])
+                  : [...DEFAULT_HOME_SECTION_ORDER],
             },
           }
         : {}),

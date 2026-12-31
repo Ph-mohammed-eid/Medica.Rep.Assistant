@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Cloud,
   Copy,
   Download,
@@ -13,7 +15,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { DoctorSortMode, WorkspaceData } from '../types';
+import {
+  DEFAULT_HOME_SECTION_ORDER,
+  type DoctorSortMode,
+  type HomeSectionId,
+  type TabId,
+  type WorkspaceData,
+} from '../types';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { downloadJsonFile } from '../lib/excelAndPdf';
 import { getLocalToday } from '../lib/utils';
@@ -316,6 +324,116 @@ export const SettingsView: React.FC = () => {
                   <option value="en-US">1234 (إنجليزية)</option>
                   <option value="ar-EG">١٢٣٤ (عربية)</option>
                 </select>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Quick Customization' : 'تخصيص سريع'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isEn
+                    ? 'Choose your startup page and reorder Home screen sections.'
+                    : 'اختر الصفحة التي يفتح عليها التطبيق ورتّب أقسام الصفحة الرئيسية.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    startTab: 'home',
+                    homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
+                  })
+                }
+                className="min-h-[36px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {isEn ? 'Reset order' : 'إعادة الافتراضي'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Default opening tab' : 'صفحة البداية عند فتح التطبيق'}
+                </label>
+                <select
+                  value={s.startTab || 'home'}
+                  onChange={(e) => updateSettings({ startTab: e.target.value as TabId })}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                >
+                  <option value="home">{isEn ? 'Home' : 'الرئيسية'}</option>
+                  <option value="plan">{isEn ? 'Plan' : 'الخطة'}</option>
+                  <option value="visits">{isEn ? 'Visit Log' : 'تسجيل زيارة'}</option>
+                  <option value="doctors">{isEn ? 'Doctors' : 'الأطباء'}</option>
+                  <option value="orders">{isEn ? 'Orders' : 'الطلبيات'}</option>
+                  <option value="library">{isEn ? 'Library' : 'المكتبة'}</option>
+                  <option value="map">{isEn ? 'Map' : 'الخريطة'}</option>
+                  <option value="settings">{isEn ? 'Settings' : 'الإعدادات'}</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400 block">
+                  {isEn ? 'Home sections order' : 'ترتيب أقسام الرئيسية'}
+                </span>
+                <div className="space-y-1.5">
+                  {(() => {
+                    const currentOrder: HomeSectionId[] = (() => {
+                      const valid = (s.homeSectionOrder || []).filter((id): id is HomeSectionId =>
+                        DEFAULT_HOME_SECTION_ORDER.includes(id)
+                      );
+                      const missing = DEFAULT_HOME_SECTION_ORDER.filter((id) => !valid.includes(id));
+                      return [...valid, ...missing];
+                    })();
+                    const labels: Record<HomeSectionId, string> = {
+                      morning: isEn ? 'Morning Summary' : 'ملخص الصباح السريع',
+                      kpis: isEn ? 'KPIs & Shortcuts' : 'المؤشرات والاختصارات',
+                      plan: isEn ? "Today's Plan" : 'خطة اليوم',
+                      alerts: isEn ? 'Urgent Alerts' : 'تنبيهات مهمة',
+                      charts: isEn ? 'Analytics Charts' : 'الرسوم البيانية',
+                    };
+                    const move = (idx: number, dir: -1 | 1) => {
+                      const nextIdx = idx + dir;
+                      if (nextIdx < 0 || nextIdx >= currentOrder.length) return;
+                      const copy = [...currentOrder];
+                      [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+                      updateSettings({ homeSectionOrder: copy });
+                    };
+                    return currentOrder.map((secId, idx) => (
+                      <div
+                        key={secId}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs"
+                      >
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {idx + 1}. {labels[secId]}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => move(idx, -1)}
+                            className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 disabled:opacity-35"
+                            aria-label={isEn ? 'Move up' : 'رفع لأعلى'}
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === currentOrder.length - 1}
+                            onClick={() => move(idx, 1)}
+                            className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 disabled:opacity-35"
+                            aria-label={isEn ? 'Move down' : 'خفض لأسفل'}
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
               </div>
             </div>
           </section>

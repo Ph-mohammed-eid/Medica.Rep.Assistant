@@ -59,8 +59,8 @@ service cloud.firestore {
           'currency', 'defaultBonus', 'defaultDisc', 'dailyVisitTarget', 'revisitDays',
           'backupDays', 'lowStockThreshold', 'expiryAlertDays', 'trashRetentionDays',
           'numLocale', 'doctorSort', 'fontSize', 'theme', 'lang', 'offDays',
-          'hiddenSpecialties', 'colorOptions', 'classOptions', 'dailySummaryText',
-          'lastBackupDate', 'createdAt', 'updatedAt'
+          'hiddenSpecialties', 'startTab', 'homeSectionOrder', 'colorOptions', 'classOptions',
+          'dailySummaryText', 'lastBackupDate', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
         && isOptionalStr(data, 'repName', 120)
@@ -84,6 +84,8 @@ service cloud.firestore {
         && data.lang is string && (data.lang == 'ar' || data.lang == 'en')
         && (!('offDays' in data) || (data.offDays is list && data.offDays.size() <= 7 && (data.offDays.size() == 0 || data.offDays[0] is string)))
         && (!('hiddenSpecialties' in data) || (data.hiddenSpecialties is list && data.hiddenSpecialties.size() <= 80 && (data.hiddenSpecialties.size() == 0 || data.hiddenSpecialties[0] is string)))
+        && (!('startTab' in data) || (data.startTab is string && data.startTab in ['home', 'plan', 'visits', 'orders', 'library', 'doctors', 'map', 'settings']))
+        && (!('homeSectionOrder' in data) || (data.homeSectionOrder is list && data.homeSectionOrder.size() <= 5 && (data.homeSectionOrder.size() == 0 || (data.homeSectionOrder[0] is string && data.homeSectionOrder[0] in ['morning', 'kpis', 'plan', 'alerts', 'charts']))))
         && (!('colorOptions' in data) || (data.colorOptions is list && data.colorOptions.size() <= 20 && (data.colorOptions.size() == 0 || data.colorOptions[0] is map)))
         && (!('classOptions' in data) || (data.classOptions is list && data.classOptions.size() <= 20 && (data.classOptions.size() == 0 || data.classOptions[0] is map)))
         && isOptionalStr(data, 'dailySummaryText', 6000)
@@ -97,8 +99,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'serial', 'name', 'specialty', 'medicalCategory', 'pharmacy',
           'district', 'mainStreet', 'subStreet', 'branch', 'region', 'cls', 'color',
-          'rawType', 'mapLink', 'coords', 'workPhone', 'phone', 'lastNote', 'lastVisit',
-          'visits', 'createdAt', 'updatedAt'
+          'rawType', 'mapLink', 'coords', 'coordsPrecision', 'coordsSource', 'coordsAccuracyM',
+          'workPhone', 'phone', 'lastNote', 'lastVisit', 'visits', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == docId
         && data.ownerId is string && data.ownerId == userId
@@ -117,6 +119,9 @@ service cloud.firestore {
         && isOptionalStr(data, 'rawType', 80)
         && isOptionalStr(data, 'mapLink', 1000)
         && isOptionalStr(data, 'coords', 64)
+        && (!('coordsPrecision' in data) || (data.coordsPrecision is string && data.coordsPrecision in ['exact', 'approx']))
+        && (!('coordsSource' in data) || (data.coordsSource is string && data.coordsSource in ['gps', 'google_pin', 'street_fallback', 'manual']))
+        && isOptionalNonNegNum(data, 'coordsAccuracyM', 100000)
         && isOptionalStr(data, 'workPhone', 40)
         && isOptionalStr(data, 'phone', 40)
         && isOptionalStr(data, 'lastNote', 2000)
@@ -264,8 +269,8 @@ service cloud.firestore {
           'currency', 'defaultBonus', 'defaultDisc', 'dailyVisitTarget', 'revisitDays',
           'backupDays', 'lowStockThreshold', 'expiryAlertDays', 'trashRetentionDays',
           'numLocale', 'doctorSort', 'fontSize', 'theme', 'lang', 'offDays',
-          'hiddenSpecialties', 'colorOptions', 'classOptions', 'dailySummaryText',
-          'lastBackupDate', 'updatedAt'
+          'hiddenSpecialties', 'startTab', 'homeSectionOrder', 'colorOptions', 'classOptions',
+          'dailySummaryText', 'lastBackupDate', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
@@ -285,8 +290,8 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'serial', 'name', 'specialty', 'medicalCategory', 'pharmacy',
             'district', 'mainStreet', 'subStreet', 'branch', 'region', 'cls', 'color',
-            'rawType', 'mapLink', 'coords', 'workPhone', 'phone', 'lastNote', 'lastVisit',
-            'visits', 'updatedAt'
+            'rawType', 'mapLink', 'coords', 'coordsPrecision', 'coordsSource', 'coordsAccuracyM',
+            'workPhone', 'phone', 'lastNote', 'lastVisit', 'visits', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(doctorId) && isOwner(userId);
       }

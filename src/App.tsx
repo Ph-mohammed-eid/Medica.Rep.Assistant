@@ -23,7 +23,9 @@ import type { Doctor, TabId } from './types';
 import { useWorkspace } from './context/WorkspaceContext';
 import { daysBetween, getGreetingTitle, getLocalToday, matchesSmartSearch } from './lib/utils';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner';
 import { ReportCardModal } from './components/ReportCardModal';
+import { LuxuryBackdrop } from './components/LuxuryBackdrop';
 import { Modal } from './components/ui/Modal';
 import { HomeView } from './views/HomeView';
 import { PlanView } from './views/PlanView';
@@ -41,6 +43,7 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [visitDoctor, setVisitDoctor] = useState<Doctor | null>(null);
   const [mapDoctor, setMapDoctor] = useState<Doctor | null>(null);
+  const [doctorsFilterPreset, setDoctorsFilterPreset] = useState<'all' | 'never' | 'overdue' | 'needs_pin' | null>(null);
   const [backupDismissed, setBackupDismissed] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -48,6 +51,19 @@ export default function App() {
   const [quickSearch, setQuickSearch] = useState('');
   const navScrollRef = useRef<HTMLDivElement | null>(null);
   const tabBtnRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
+  const startTabAppliedRef = useRef(false);
+
+  useEffect(() => {
+    if (!ready || startTabAppliedRef.current) return;
+    startTabAppliedRef.current = true;
+    const pref = data.settings.startTab;
+    if (
+      pref &&
+      ['home', 'plan', 'visits', 'orders', 'library', 'doctors', 'map', 'settings'].includes(pref)
+    ) {
+      setTab(pref);
+    }
+  }, [ready, data.settings.startTab]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -98,6 +114,11 @@ export default function App() {
     navigate('map');
   };
 
+  const handleOpenDoctorsFilter = (filter: 'all' | 'never' | 'overdue' | 'needs_pin') => {
+    setDoctorsFilterPreset(filter);
+    navigate('doctors');
+  };
+
   const hasUserData =
     data.doctors.length > 0 ||
     data.visits.length > 0 ||
@@ -144,9 +165,10 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="relative min-h-screen bg-[#f4f7f6] dark:bg-[#081115] text-slate-900 dark:text-slate-100 flex flex-col">
+      <LuxuryBackdrop />
       {/* Sticky Top Header + Swipeable Page Strip */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-safe no-print">
+      <header className="sticky top-0 z-30 bg-white/88 dark:bg-[#0b161b]/90 backdrop-blur-xl border-b border-slate-200/80 dark:border-teal-900/40 pt-safe no-print">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 h-13 flex items-center justify-between gap-2">
           {/* Brand / Personalized Greeting */}
           <button
@@ -243,8 +265,8 @@ export default function App() {
                   aria-current={active ? 'page' : undefined}
                   className={`inline-flex items-center gap-1.5 px-3.5 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 snap-center transition-all ${
                     active
-                      ? 'bg-teal-700 text-white shadow-xs'
-                      : 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800'
+                      ? 'bg-gradient-to-br from-teal-700 to-teal-800 text-white shadow-sm ring-1 ring-[#c29b4d]/45'
+                      : 'bg-slate-100/80 dark:bg-slate-800/75 text-slate-700 dark:text-slate-300 hover:bg-teal-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -254,11 +276,13 @@ export default function App() {
             })}
           </nav>
         </div>
+        {/* Subtle champagne-gold hairline accent along bottom of top bar */}
+        <div className="h-[1.5px] w-full gold-rule opacity-75" aria-hidden="true" />
       </header>
 
       {/* Subtle Offline Banner (only when disconnected) */}
       {!isOnline && (
-        <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-center gap-2 no-print">
+        <div className="relative z-10 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-center gap-2 no-print">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           <span>
             {isEn
@@ -268,8 +292,12 @@ export default function App() {
         </div>
       )}
 
+      <div className="relative z-10">
+        <PWAUpdateBanner />
+      </div>
+
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-4 pb-20 md:pb-8 space-y-4">
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-4 pb-20 md:pb-8 space-y-4">
         {showBackupReminder && (
           <div className="rounded-2xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
             <span className="text-teal-900 dark:text-teal-100 leading-relaxed">
@@ -297,7 +325,14 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'home' && <HomeView onNavigate={navigate} onQuickVisit={handleQuickVisit} />}
+        {tab === 'home' && (
+          <HomeView
+            onNavigate={navigate}
+            onQuickVisit={handleQuickVisit}
+            onOpenOnMap={handleOpenOnMap}
+            onOpenDoctorsFilter={handleOpenDoctorsFilter}
+          />
+        )}
         {tab === 'plan' && <PlanView />}
         {tab === 'visits' && (
           <VisitsView
@@ -308,7 +343,12 @@ export default function App() {
         {tab === 'orders' && <OrdersView />}
         {tab === 'library' && <LibraryView />}
         {tab === 'doctors' && (
-          <DoctorsView onStartVisit={handleQuickVisit} onOpenOnMap={handleOpenOnMap} />
+          <DoctorsView
+            onStartVisit={handleQuickVisit}
+            onOpenOnMap={handleOpenOnMap}
+            filterPreset={doctorsFilterPreset}
+            onClearFilterPreset={() => setDoctorsFilterPreset(null)}
+          />
         )}
         {tab === 'map' && (
           <MapView
@@ -328,7 +368,7 @@ export default function App() {
             setQuickSearch('');
             setQuickOpen(true);
           }}
-          className="fixed bottom-5 left-4 md:bottom-6 md:left-6 z-20 inline-flex items-center gap-2 min-h-[48px] px-4 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-lg transition-transform no-print"
+          className="fixed bottom-5 left-4 md:bottom-6 md:left-6 z-20 inline-flex items-center gap-2 min-h-[50px] px-4 rounded-2xl bg-gradient-to-br from-teal-700 via-teal-800 to-emerald-900 hover:brightness-110 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-xl shadow-teal-950/30 ring-1 ring-[#c29b4d]/45 transition-all no-print"
           aria-label={isEn ? 'Quick visit' : 'زيارة سريعة'}
         >
           <Plus className="w-5 h-5" />

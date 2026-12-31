@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarPlus,
   ChevronDown,
   Download,
@@ -19,16 +20,28 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { ClassOption, ColorOption, Doctor, DoctorSortMode } from '../types';
+import type {
+  ClassOption,
+  ColorOption,
+  CoordsPrecision,
+  CoordsSource,
+  Doctor,
+  DoctorSortMode,
+} from '../types';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  GPS_ACCURACY_GATE_M,
   buildDoctorWhatsAppText,
   daysBetween,
   extractCoordsWithMeta,
   extractExactCoords,
+  formatGpsAccuracy,
   getDoctorMapsUrl,
   getLocalToday,
   getWhatsAppUrl,
+  isDoctorApproxPin,
+  isDoctorExactPin,
+  isDoctorMissingExactPin,
   isShortMapsUrl,
   makeId,
   matchesSmartSearch,
@@ -47,6 +60,8 @@ import { PrintPreviewModal } from '../components/ui/PrintPreviewModal';
 interface DoctorsViewProps {
   onStartVisit: (doctor: Doctor) => void;
   onOpenOnMap: (doctor: Doctor) => void;
+  filterPreset?: 'all' | 'never' | 'overdue' | 'needs_pin' | null;
+  onClearFilterPreset?: () => void;
 }
 
 const TONE_SWATCH: Record<ColorOption['tone'], string> = {
@@ -84,7 +99,12 @@ const CLASS_RANK: Record<string, number> = {
   D: 7,
 };
 
-export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOnMap }) => {
+export const DoctorsView: React.FC<DoctorsViewProps> = ({
+  onStartVisit,
+  onOpenOnMap,
+  filterPreset,
+  onClearFilterPreset,
+}) => {
   const {
     data,
     isOnline,
@@ -96,6 +116,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
     setClassOptions,
     setColorOptions,
     updateSettings,
+    setDraftDirty,
     showToast,
   } = useWorkspace();
 
@@ -107,15 +128,26 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   const [sortBy, setSortBy] = useState<DoctorSortMode>(data.settings.doctorSort || 'default');
   const [classFilter, setClassFilter] = useState('');
   const [specFilter, setSpecFilter] = useState('');
-  const [visitFilter, setVisitFilter] = useState<'all' | 'never' | 'overdue'>('all');
+  const [visitFilter, setVisitFilter] = useState<'all' | 'never' | 'overdue' | 'needs_pin'>('all');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [formInitialSnap, setFormInitialSnap] = useState('');
   const [resolving, setResolving] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [coordsPrecision, setCoordsPrecision] = useState<'exact' | 'approx' | null>(null);
+  const [coordsPrecision, setCoordsPrecision] = useState<CoordsPrecision | null>(null);
+  const [coordsSource, setCoordsSource] = useState<CoordsSource | null>(null);
+  const [coordsAccuracyM, setCoordsAccuracyM] = useState<number | undefined>(undefined);
+  const [gpsGatePending, setGpsGatePending] = useState<{ coords: string; accuracy: number } | null>(
+    null
+  );
 
   const [detailDoc, setDetailDoc] = useState<Doctor | null>(null);
+  const [detailGpsLoading, setDetailGpsLoading] = useState(false);
+  const [detailGpsPending, setDetailGpsPending] = useState<{
+    coords: string;
+    accuracy: number;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Doctor | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -154,6 +186,41 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
 
   const revisitLimit = Number(data.settings.revisitDays || 14);
 
+  useEffect(() => {
+    if (!filterPreset) return;
+    setVisitFilter(filterPreset);
+    onClearFilterPreset?.();
+  }, [filterPreset, onClearFilterPreset]);
+
+  useEffect(() => {
+    if (!formOpen) {
+      setDraftDirty('doctorForm', false);
+      return;
+    }
+    const currentSnap = JSON.stringify({
+      form,
+      coordsPrecision,
+      coordsSource,
+      coordsAccuracyM,
+    });
+    setDraftDirty('doctorForm', Boolean(formInitialSnap) && currentSnap !== formInitialSnap);
+  }, [formOpen, form, coordsPrecision, coordsSource, coordsAccuracyM, formInitialSnap, setDraftDirty]);
+
+  useEffect(() => {
+    return () => {
+      setDraftDirty('doctorForm', false);
+    };
+  }, [setDraftDirty]);
+
+  const missingPinCount = useMemo(
+    () =>
+      data.doctors.filter(
+        (d) =>
+          !hiddenSpecs.has((d.specialty || 'غير محدد').trim()) && isDoctorMissingExactPin(d)
+      ).length,
+    [data.doctors, hiddenSpecs]
+  );
+
   const filteredDoctors = useMemo(() => {
     const list = data.doctors.filter((d) => {
       if (hiddenSpecs.has((d.specialty || 'غير محدد').trim())) return false;
@@ -164,6 +231,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
         if (!d.lastVisit) return true;
         if (daysBetween(d.lastVisit, today) <= revisitLimit) return false;
       }
+      if (visitFilter === 'needs_pin' && !isDoctorMissingExactPin(d)) return false;
       if (!queryText.trim()) return true;
       return matchesSmartSearch(
         [
@@ -202,15 +270,28 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
   ).length;
 
   const openAdd = () => {
-    setForm({
+    const nextForm = {
       ...EMPTY_FORM,
       district: data.settings.defaultDistrict || '',
-    });
+    };
+    setForm(nextForm);
+    setCoordsPrecision(null);
+    setCoordsSource(null);
+    setCoordsAccuracyM(undefined);
+    setGpsGatePending(null);
+    setFormInitialSnap(
+      JSON.stringify({
+        form: nextForm,
+        coordsPrecision: null,
+        coordsSource: null,
+        coordsAccuracyM: undefined,
+      })
+    );
     setFormOpen(true);
   };
 
   const openEdit = (d: Doctor) => {
-    setForm({
+    const nextForm = {
       id: d.id,
       name: d.name || '',
       specialty: d.specialty || '',
@@ -225,9 +306,49 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       mapLink: d.mapLink || '',
       coords: d.coords || '',
       lastNote: d.lastNote || '',
-    });
+    };
+    const nextPrecision: CoordsPrecision | null =
+      d.coordsPrecision || (d.coords ? 'exact' : null);
+    const nextSource: CoordsSource | null = d.coordsSource || null;
+    const nextAcc = d.coordsAccuracyM;
+    setForm(nextForm);
+    setCoordsPrecision(nextPrecision);
+    setCoordsSource(nextSource);
+    setCoordsAccuracyM(nextAcc);
+    setGpsGatePending(null);
+    setFormInitialSnap(
+      JSON.stringify({
+        form: nextForm,
+        coordsPrecision: nextPrecision,
+        coordsSource: nextSource,
+        coordsAccuracyM: nextAcc,
+      })
+    );
     setDetailDoc(null);
+    setDetailGpsPending(null);
     setFormOpen(true);
+  };
+
+  const applyFormGps = (coords: string, accuracy: number, precision: CoordsPrecision) => {
+    const rounded = Math.round(accuracy);
+    setForm((prev) => ({
+      ...prev,
+      coords,
+      mapLink: prev.mapLink || `https://www.google.com/maps?q=${coords}`,
+    }));
+    setCoordsPrecision(precision);
+    setCoordsSource('gps');
+    setCoordsAccuracyM(rounded);
+    setGpsGatePending(null);
+    showToast(
+      precision === 'exact'
+        ? isEn
+          ? `Door pin captured (±${rounded}m).`
+          : `تم التقاط دبوس الباب بدقة (${formatGpsAccuracy(rounded, false)}).`
+        : isEn
+          ? `Saved as approximate (±${rounded}m).`
+          : `تم الحفظ كموقع تقريبي (${formatGpsAccuracy(rounded, false)}).`
+    );
   };
 
   const handleCaptureGps = () => {
@@ -236,16 +357,22 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       return;
     }
     setGpsLoading(true);
+    setGpsGatePending(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const coords = `${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`;
-        setForm((prev) => ({
-          ...prev,
-          coords,
-          mapLink: prev.mapLink || `https://www.google.com/maps?q=${coords}`,
-        }));
         setGpsLoading(false);
-        showToast(isEn ? 'Current location captured.' : 'تم التقاط الإحداثيات الحالية بنجاح.');
+        const coords = `${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`;
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+        if (accuracy > GPS_ACCURACY_GATE_M) {
+          setGpsGatePending({ coords, accuracy });
+          showToast(
+            isEn
+              ? `Low GPS accuracy (±${Math.round(accuracy)}m) — confirm before saving.`
+              : `دقة GPS ضعيفة (${formatGpsAccuracy(accuracy, false)}) — راجع التنبيه قبل الحفظ.`
+          );
+          return;
+        }
+        applyFormGps(coords, accuracy, 'exact');
       },
       () => {
         setGpsLoading(false);
@@ -255,7 +382,71 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
             : 'تعذر قراءة الموقع — تأكد من منح إذن GPS.'
         );
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const commitDetailGps = (
+    doc: Doctor,
+    coords: string,
+    accuracy: number,
+    precision: CoordsPrecision
+  ) => {
+    const rounded = Math.round(accuracy);
+    const updated: Doctor = {
+      ...doc,
+      coords,
+      mapLink: doc.mapLink || `https://www.google.com/maps?q=${coords}`,
+      coordsPrecision: precision,
+      coordsSource: 'gps',
+      coordsAccuracyM: rounded,
+    };
+    upsertDoctor(updated);
+    setDetailDoc(updated);
+    setDetailGpsPending(null);
+    showToast(
+      precision === 'exact'
+        ? isEn
+          ? `Door pin locked (±${rounded}m).`
+          : `تم تثبيت دبوس الباب بدقة (${formatGpsAccuracy(rounded, false)}).`
+        : isEn
+          ? `Saved as approximate (±${rounded}m).`
+          : `تم الحفظ كموقع تقريبي (${formatGpsAccuracy(rounded, false)}).`
+    );
+  };
+
+  const handleCaptureDetailGps = (doc: Doctor) => {
+    if (!navigator.geolocation) {
+      showToast(isEn ? 'GPS unavailable on this device.' : 'خدمة تحديد الموقع غير متوفرة.');
+      return;
+    }
+    setDetailGpsLoading(true);
+    setDetailGpsPending(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDetailGpsLoading(false);
+        const coords = `${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`;
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 999;
+        if (accuracy > GPS_ACCURACY_GATE_M) {
+          setDetailGpsPending({ coords, accuracy });
+          showToast(
+            isEn
+              ? `Low GPS accuracy (±${Math.round(accuracy)}m) — confirm before saving.`
+              : `دقة GPS ضعيفة (${formatGpsAccuracy(accuracy, false)}) — راجع التنبيه قبل الحفظ.`
+          );
+          return;
+        }
+        commitDetailGps(doc, coords, accuracy, 'exact');
+      },
+      () => {
+        setDetailGpsLoading(false);
+        showToast(
+          isEn
+            ? 'Could not read GPS — allow location permission.'
+            : 'تعذر قراءة الموقع — تأكد من منح إذن GPS.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
   };
 
@@ -267,15 +458,24 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       }
       return;
     }
+    const isShort = isShortMapsUrl(trimmed);
     const normalized = normalizeMapInput(trimmed);
     const direct = extractCoordsWithMeta(trimmed);
     if (direct) {
       setForm((prev) => ({
         ...prev,
         coords: direct.coords,
-        mapLink: /^https?:\/\//i.test(normalized) ? normalized : prev.mapLink || trimmed,
+        mapLink:
+          prev.mapLink.trim() && !isShortMapsUrl(prev.mapLink)
+            ? prev.mapLink
+            : /^https?:\/\//i.test(normalized)
+              ? normalized
+              : prev.mapLink || trimmed,
       }));
       setCoordsPrecision('exact');
+      setCoordsSource('google_pin');
+      setCoordsAccuracyM(undefined);
+      setGpsGatePending(null);
       const srcLabel =
         direct.source === 'dms'
           ? 'DMS'
@@ -303,32 +503,35 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
     setResolving(true);
     const res = await resolveShortMapUrl(trimmed, hint);
     setResolving(false);
-    if (res.coords) {
+    if (res.coords && res.precision !== 'approx' && res.source !== 'geocode') {
       setForm((prev) => ({
         ...prev,
         coords: res.coords || prev.coords,
-        mapLink: res.resolvedUrl || normalized || prev.mapLink,
+        mapLink:
+          isShort || !prev.mapLink.trim()
+            ? res.resolvedUrl || normalized || prev.mapLink
+            : prev.mapLink,
       }));
-      setCoordsPrecision(res.precision || 'exact');
-      if (res.precision === 'approx') {
-        showToast(
-          isEn
-            ? `Approximate location found: ${res.coords}`
-            : `تم العثور على موقع تقريبي (${res.coords}) — يُرجى مراجعة الدبوس على الخريطة.`
-        );
-      } else {
-        showToast(
-          isEn
-            ? `Exact location resolved: ${res.coords}`
-            : `تم فك الرابط وحفظ خط الطول والعرض بدقة: ${res.coords}`
-        );
-      }
+      setCoordsPrecision('exact');
+      setCoordsSource('google_pin');
+      setCoordsAccuracyM(undefined);
+      setGpsGatePending(null);
+      showToast(
+        isEn
+          ? `Exact location resolved: ${res.coords}`
+          : `تم فك الرابط وحفظ خط الطول والعرض بدقة: ${res.coords}`
+      );
     } else {
-      if (res.resolvedUrl && /^https?:\/\//i.test(res.resolvedUrl)) {
+      if (isShort && res.resolvedUrl && /^https?:\/\//i.test(res.resolvedUrl)) {
         setForm((prev) => ({ ...prev, mapLink: res.resolvedUrl || normalized }));
       }
       if (!silentIfUnchanged) {
-        showToast(res.error || (isEn ? 'Could not resolve link.' : 'تعذر فك الرابط المختصر.'));
+        showToast(
+          res.error ||
+            (isEn
+              ? 'No exact coordinates inside this link — no approximate pin was saved. Pin on the map or lock GPS at the door.'
+              : 'لا يحتوي هذا الرابط على إحداثيات دقيقة — لم يُحفظ موقع تقريبي. ثبّت الدبوس بالنقر على الخريطة أو عبر GPS عند الباب.')
+        );
       }
     }
   };
@@ -351,7 +554,18 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       .filter(Boolean)
       .join(' - ');
 
-    upsertDoctor({
+    const finalPrecision: CoordsPrecision | undefined = extracted
+      ? coordsPrecision || 'exact'
+      : undefined;
+    const finalSource: CoordsSource | undefined = extracted
+      ? coordsSource || (existing?.coords === extracted ? existing?.coordsSource : undefined) || 'manual'
+      : undefined;
+    const finalAccuracy: number | undefined =
+      extracted && finalSource === 'gps' && typeof coordsAccuracyM === 'number'
+        ? coordsAccuracyM
+        : undefined;
+
+    const doctorPayload: Doctor = {
       id: existing?.id || makeId('doc'),
       serial: existing?.serial || '',
       name,
@@ -373,8 +587,14 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       lastNote: form.lastNote.trim(),
       lastVisit: existing?.lastVisit || '',
       visits: existing?.visits || 0,
-    });
+      ...(finalPrecision ? { coordsPrecision: finalPrecision } : {}),
+      ...(finalSource ? { coordsSource: finalSource } : {}),
+      ...(typeof finalAccuracy === 'number' ? { coordsAccuracyM: finalAccuracy } : {}),
+    };
+
+    upsertDoctor(doctorPayload);
     setFormOpen(false);
+    setGpsGatePending(null);
     showToast(existing ? 'تم تحديث بيانات الطبيب.' : 'تمت إضافة الطبيب إلى الدليل.');
   };
 
@@ -424,6 +644,7 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
         'هاتف شخصي',
         'رابط الخريطة',
         'الإحداثيات',
+        'دقة الموقع',
         'آخر زيارة',
         'عدد الزيارات',
         'ملاحظات',
@@ -441,6 +662,11 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
         d.phone || '',
         d.mapLink || '',
         d.coords || '',
+        isDoctorExactPin(d)
+          ? 'دبوس الباب'
+          : isDoctorApproxPin(d)
+            ? 'تقريبي'
+            : 'بدون دبوس',
         d.lastVisit || '',
         d.visits || 0,
         d.lastNote || '',
@@ -592,6 +818,12 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
               ['all', isEn ? 'All' : 'الكل'],
               ['never', isEn ? 'Never visited' : 'لم يُزاروا'],
               ['overdue', isEn ? `Overdue (>${revisitLimit}d)` : `متأخرون (+${revisitLimit}ي)`],
+              [
+                'needs_pin',
+                isEn
+                  ? `Needs door pin (${missingPinCount})`
+                  : `بحاجة لدبوس باب (${missingPinCount})`,
+              ],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -602,7 +834,9 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                 visitFilter === id
                   ? id === 'all'
                     ? 'bg-teal-700 text-white'
-                    : 'bg-rose-600 text-white'
+                    : id === 'needs_pin'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-rose-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
               }`}
             >
@@ -752,6 +986,25 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   </p>
                 )}
 
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                  {isDoctorExactPin(d) ? (
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {isEn ? 'Door pin ✓' : 'دبوس الباب ✓'}
+                      {typeof d.coordsAccuracyM === 'number'
+                        ? ` (${formatGpsAccuracy(d.coordsAccuracyM, isEn)})`
+                        : ''}
+                    </span>
+                  ) : isDoctorApproxPin(d) ? (
+                    <span className="text-amber-600 dark:text-amber-400">
+                      {isEn ? 'Approx — street ≈' : 'تقريبي — الشارع ≈'}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400 dark:text-slate-500">
+                      {isEn ? 'No pin' : 'بدون دبوس'}
+                    </span>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                   <span className="tabular-nums font-mono">
                     {d.lastVisit
@@ -801,7 +1054,10 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
       {/* Doctor Detail Sheet */}
       <Modal
         open={!!detailDoc}
-        onClose={() => setDetailDoc(null)}
+        onClose={() => {
+          setDetailDoc(null);
+          setDetailGpsPending(null);
+        }}
         title={detailDoc?.name || ''}
         subtitle={[detailDoc?.specialty, detailDoc?.cls].filter(Boolean).join(' • ')}
       >
@@ -849,6 +1105,90 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   <dd className="text-slate-800 dark:text-slate-200 mt-0.5 leading-relaxed">
                     {detailDoc.lastNote}
                   </dd>
+                </div>
+              )}
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <div>
+                  <dt className="text-slate-500 dark:text-slate-400">
+                    {isEn ? 'Pin precision' : 'دقة الموقع'}
+                  </dt>
+                  <dd className="font-semibold mt-0.5 flex items-center gap-1.5">
+                    {isDoctorExactPin(detailDoc) ? (
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        {isEn ? 'Door pin ✓' : 'دبوس الباب ✓'}
+                        {typeof detailDoc.coordsAccuracyM === 'number'
+                          ? ` (${formatGpsAccuracy(detailDoc.coordsAccuracyM, isEn)})`
+                          : ''}
+                      </span>
+                    ) : isDoctorApproxPin(detailDoc) ? (
+                      <span className="text-amber-600 dark:text-amber-400">
+                        {isEn ? 'Approx — street ≈' : 'تقريبي — الشارع ≈'}
+                      </span>
+                    ) : (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {isEn ? 'No door pin' : 'بدون دبوس'}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                {isDoctorMissingExactPin(detailDoc) && (
+                  <button
+                    type="button"
+                    disabled={detailGpsLoading}
+                    onClick={() => handleCaptureDetailGps(detailDoc)}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold disabled:opacity-60"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5" />
+                    <span>
+                      {detailGpsLoading
+                        ? isEn
+                          ? 'Locating...'
+                          : 'جاري التحديد...'
+                        : isEn
+                          ? "At the door — Pin GPS"
+                          : 'أنا عند الباب الآن — GPS'}
+                    </span>
+                  </button>
+                )}
+              </div>
+              {detailGpsPending && (
+                <div className="col-span-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 space-y-2">
+                  <div className="flex items-start gap-1.5 text-amber-900 dark:text-amber-200 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      {isEn
+                        ? `GPS accuracy is ${formatGpsAccuracy(detailGpsPending.accuracy, true)} (above ${GPS_ACCURACY_GATE_M}m). No approximate pin was saved — retry closer to the door or pin on the map.`
+                        : `دقة GPS الحالية ${formatGpsAccuracy(detailGpsPending.accuracy, false)} وهي أكبر من حد الدقة (${GPS_ACCURACY_GATE_M}م). لن يُحفظ موقع تقريبي — أعد الالتقاط عند الباب أو ثبّت الدبوس يدوياً على الخريطة.`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCaptureDetailGps(detailDoc)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-teal-700 text-white font-semibold"
+                    >
+                      {isEn ? 'Retry GPS' : 'إعادة المحاولة'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = detailDoc;
+                        setDetailGpsPending(null);
+                        setDetailDoc(null);
+                        onOpenOnMap(target);
+                      }}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-amber-500 text-amber-900 dark:text-amber-200 font-semibold"
+                    >
+                      {isEn ? 'Pin on map' : 'التثبيت على الخريطة'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailGpsPending(null)}
+                      className="min-h-[32px] px-2 rounded-lg text-slate-600 dark:text-slate-300"
+                    >
+                      {isEn ? 'Cancel' : 'إلغاء'}
+                    </button>
+                  </div>
                 </div>
               )}
             </dl>
@@ -1136,7 +1476,11 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                     mapLink: val,
                     coords: direct || prev.coords,
                   }));
-                  if (direct) setCoordsPrecision('exact');
+                  if (direct) {
+                    setCoordsPrecision('exact');
+                    setCoordsSource('google_pin');
+                    setCoordsAccuracyM(undefined);
+                  }
                 }}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text');
@@ -1144,6 +1488,8 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   const direct = extractExactCoords(pasted);
                   if (direct) {
                     setCoordsPrecision('exact');
+                    setCoordsSource('google_pin');
+                    setCoordsAccuracyM(undefined);
                   } else if (isShortMapsUrl(pasted) && isOnline) {
                     window.setTimeout(() => {
                       void runResolveValue(pasted, true);
@@ -1158,17 +1504,17 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                   type="button"
                   onClick={handleCaptureGps}
                   disabled={gpsLoading}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold disabled:opacity-60"
                 >
-                  <LocateFixed className="w-3.5 h-3.5 text-teal-700" />
+                  <LocateFixed className="w-3.5 h-3.5" />
                   <span>
                     {gpsLoading
                       ? isEn
                         ? 'Locating...'
                         : 'جاري التحديد...'
                       : isEn
-                        ? 'Use my GPS'
-                        : 'التقاط موقعي الحالي (GPS)'}
+                        ? 'At the door — GPS'
+                        : 'أنا عند الباب الآن — GPS'}
                   </span>
                 </button>
                 <button
@@ -1208,17 +1554,57 @@ export const DoctorsView: React.FC<DoctorsViewProps> = ({ onStartVisit, onOpenOn
                 )}
                 {form.coords && (
                   <span
-                    className={`text-xs font-mono ${
+                    className={`text-xs font-semibold ${
                       coordsPrecision === 'approx'
                         ? 'text-amber-600 dark:text-amber-400'
                         : 'text-emerald-700 dark:text-emerald-400'
                     }`}
                   >
-                    {coordsPrecision === 'approx' ? '≈ ' : '✓ '}
-                    {form.coords}
+                    {coordsPrecision === 'approx'
+                      ? isEn
+                        ? 'Approx ≈ '
+                        : 'تقريبي ≈ '
+                      : isEn
+                        ? 'Door ✓ '
+                        : 'دبوس الباب ✓ '}
+                    <span dir="ltr" className="font-mono">
+                      {form.coords}
+                    </span>
+                    {typeof coordsAccuracyM === 'number'
+                      ? ` (${formatGpsAccuracy(coordsAccuracyM, isEn)})`
+                      : ''}
                   </span>
                 )}
               </div>
+              {gpsGatePending && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 space-y-2 text-xs">
+                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      {isEn
+                        ? `GPS accuracy is ${formatGpsAccuracy(gpsGatePending.accuracy, true)} (above ${GPS_ACCURACY_GATE_M}m). No approximate pin was saved — move closer to the clinic door and retry.`
+                        : `دقة GPS الحالية ${formatGpsAccuracy(gpsGatePending.accuracy, false)} وهي أكبر من حد الدقة المطلوب (${GPS_ACCURACY_GATE_M}م). لن يُحفظ موقع تقريبي — اقترب من الباب وأعد المحاولة.`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={gpsLoading}
+                      onClick={handleCaptureGps}
+                      className="min-h-[34px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold disabled:opacity-60"
+                    >
+                      {isEn ? 'Retry GPS' : 'إعادة المحاولة'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGpsGatePending(null)}
+                      className="min-h-[34px] px-2.5 rounded-lg text-slate-600 dark:text-slate-300"
+                    >
+                      {isEn ? 'Cancel' : 'إلغاء'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </fieldset>
 

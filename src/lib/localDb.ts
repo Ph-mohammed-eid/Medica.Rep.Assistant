@@ -38,6 +38,11 @@ export async function loadLocalWorkspace(): Promise<WorkspaceData> {
           settings: {
             ...base.settings,
             ...(val.settings || {}),
+            homeSectionOrder:
+              Array.isArray(val.settings?.homeSectionOrder) &&
+              val.settings.homeSectionOrder.length
+                ? val.settings.homeSectionOrder
+                : base.settings.homeSectionOrder,
           },
           doctors: Array.isArray(val.doctors) ? val.doctors : [],
           products: Array.isArray(val.products) ? val.products : [],

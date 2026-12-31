@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   FileSpreadsheet,
   MessageCircle,
   Mic,
@@ -31,11 +33,26 @@ interface VisitsViewProps {
 
 type DateFilter = 'all' | 'today' | 'week' | 'month';
 
+const QUICK_NOTE_CHIPS_AR = [
+  'زيارة روتينية',
+  'الطبيب مشغول',
+  'طلب عينات',
+  'متابعة سعر',
+  'وعد بوصفة',
+];
+const QUICK_NOTE_CHIPS_EN = [
+  'Routine visit',
+  'Doctor busy',
+  'Requested samples',
+  'Price follow-up',
+  'Promised Rx',
+];
+
 export const VisitsView: React.FC<VisitsViewProps> = ({
   preselectedDoctor,
   onClearPreselected,
 }) => {
-  const { data, addVisit, deleteVisit, showToast } = useWorkspace();
+  const { data, addVisit, deleteVisit, setDraftDirty, showToast } = useWorkspace();
   const isEn = data.settings.lang === 'en';
   const today = getLocalToday();
   const weekStart = offsetLocalDays(-6);
@@ -48,8 +65,10 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const [vSamples, setVSamples] = useState('2');
   const [vUnits, setVUnits] = useState('0');
   const [vNotes, setVNotes] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [interimText, setInterimText] = useState('');
+  const [dictationHint, setDictationHint] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [restoreOnDelete, setRestoreOnDelete] = useState(true);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -93,7 +112,13 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   }, [data.products, vProduct]);
 
   useEffect(() => {
+    const dirty = Boolean(vNotes.trim() || Number(vUnits || 0) > 0 || vDate !== today);
+    setDraftDirty('visitForm', dirty);
+  }, [vNotes, vUnits, vDate, today, setDraftDirty]);
+
+  useEffect(() => {
     return () => {
+      setDraftDirty('visitForm', false);
       manualStopRef.current = true;
       try {
         recognitionRef.current?.abort?.();
@@ -103,7 +128,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
       }
       recognitionRef.current = null;
     };
-  }, []);
+  }, [setDraftDirty]);
 
   const stopDictation = () => {
     manualStopRef.current = true;
@@ -144,25 +169,27 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
     const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechCtor) {
+      const msg = isEn
+        ? 'Browser voice dictation unavailable — use the microphone icon on your phone keyboard.'
+        : 'الإملاء المباشر غير مدعوم في هذا المتصفح — اضغط أيقونة الميكروفون في لوحة مفاتيح هاتفك.';
+      setDictationHint(msg);
       notesRef.current?.focus();
-      showToast(
-        isEn
-          ? 'Browser voice dictation unavailable — use the microphone icon on your phone keyboard.'
-          : 'الإملاء المباشر غير مدعوم هنا — اضغط أيقونة الميكروفون في لوحة مفاتيح هاتفك.'
-      );
+      showToast(msg);
       return;
     }
 
     if (!window.isSecureContext) {
-      showToast(
-        isEn
-          ? 'Microphone requires a secure HTTPS connection.'
-          : 'الميكروفون يتطلب اتصالاً آمناً (HTTPS).'
-      );
+      const msg = isEn
+        ? 'Microphone requires a secure HTTPS connection — use your keyboard mic instead.'
+        : 'الميكروفون يتطلب اتصالاً آمناً (HTTPS) — استخدم ميكروفون الكيبورد.';
+      setDictationHint(msg);
+      notesRef.current?.focus();
+      showToast(msg);
       return;
     }
 
-    const langs = isEn ? ['en-US', 'en'] : ['ar-SA', 'ar-IQ', 'ar-EG', 'ar'];
+    const langs = isEn ? ['en-US', 'en'] : ['ar-IQ', 'ar-SA', 'ar-EG', 'ar'];
+    setDictationHint(null);
     manualStopRef.current = false;
     lastFinalChunkRef.current = '';
     langIdxRef.current = 0;
@@ -221,17 +248,19 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
           setInterimText('');
           manualStopRef.current = true;
           if (code === 'not-allowed' || code === 'service-not-allowed') {
-            showToast(
-              isEn
-                ? 'Microphone permission denied. Enable it in browser/app settings.'
-                : 'تم رفض إذن الميكروفون — فعّله من إعدادات المتصفح أو الهاتف.'
-            );
+            const msg = isEn
+              ? 'Microphone permission denied — enable it in settings or use keyboard mic.'
+              : 'تم رفض إذن الميكروفون — فعّله من إعدادات المتصفح أو استخدم ميكروفون الكيبورد.';
+            setDictationHint(msg);
+            notesRef.current?.focus();
+            showToast(msg);
           } else if (code === 'audio-capture') {
-            showToast(
-              isEn
-                ? 'No microphone detected on this device.'
-                : 'لم يتم العثور على ميكروفون متاح في هذا الجهاز.'
-            );
+            const msg = isEn
+              ? 'No microphone detected on this device.'
+              : 'لم يتم العثور على ميكروفون متاح في هذا الجهاز.';
+            setDictationHint(msg);
+            notesRef.current?.focus();
+            showToast(msg);
           } else if (code === 'no-speech') {
             showToast(
               isEn
@@ -239,18 +268,19 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 : 'لم يُسمَع صوت — اقترب من الميكروفون وتحدث بوضوح.'
             );
           } else if (code === 'network') {
+            const msg = isEn
+              ? 'Voice dictation needs internet — type or tap the microphone icon on your phone keyboard.'
+              : 'الإملاء الصوتي يحتاج إنترنت — يمكنك الكتابة الآن أو استخدام زر الميكروفون في كيبورد الهاتف.';
+            setDictationHint(msg);
             notesRef.current?.focus();
-            showToast(
-              isEn
-                ? 'Dictation needs internet — or use your keyboard microphone.'
-                : 'الإملاء يحتاج إنترنت — يمكنك أيضاً استخدام ميكروفون الكيبورد.'
-            );
+            showToast(msg);
           } else {
-            showToast(
-              isEn
-                ? 'Voice capture stopped. Try again or use keyboard mic.'
-                : 'توقف الإملاء الصوتي — أعد المحاولة أو استخدم ميكروفون الكيبورد.'
-            );
+            const msg = isEn
+              ? 'Voice capture stopped — retry or use your keyboard microphone.'
+              : 'توقف الإملاء الصوتي — أعد المحاولة أو استخدم ميكروفون الكيبورد.';
+            setDictationHint(msg);
+            notesRef.current?.focus();
+            showToast(msg);
           }
         };
 
@@ -268,11 +298,12 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
       } catch {
         setListening(false);
         setInterimText('');
-        showToast(
-          isEn
-            ? 'Could not start microphone. Try again.'
-            : 'تعذر تشغيل الميكروفون — أعد المحاولة أو استخدم ميكروفون الكيبورد.'
-        );
+        const msg = isEn
+          ? 'Could not start microphone — try again or use your keyboard mic.'
+          : 'تعذر تشغيل الميكروفون — أعد المحاولة أو استخدم ميكروفون الكيبورد.';
+        setDictationHint(msg);
+        notesRef.current?.focus();
+        showToast(msg);
       }
     };
 
@@ -302,7 +333,9 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
     });
     setVNotes('');
     setVUnits('0');
+    setVDate(today);
     setDocSearch('');
+    setDictationHint(null);
     showToast(isEn ? 'Visit saved.' : 'تم حفظ الزيارة وخصم العينات تلقائياً.');
   };
 
@@ -406,8 +439,8 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
             </div>
           </div>
 
-          {/* Step 2: Samples, Order steppers & Date */}
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          {/* Step 2: Fast-path Samples & Order steppers */}
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 {isEn ? 'Samples given' : 'العينات الموزّعة'}
@@ -469,23 +502,10 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 </button>
               </div>
             </div>
-
-            <div className="space-y-1 col-span-2 md:col-span-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                {isEn ? 'Visit date' : 'تاريخ الزيارة'}
-              </label>
-              <input
-                type="date"
-                required
-                value={vDate}
-                onChange={(e) => setVDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono"
-              />
-            </div>
           </div>
 
-          {/* Step 3: Notes + Voice Dictation positioned right beside it */}
-          <div className="space-y-1.5">
+          {/* Step 3: One-tap quick note chips + Notes + Voice Dictation */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 {isEn ? 'Visit notes' : 'ملاحظات الزيارة'}
@@ -503,11 +523,33 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 <span>{listening ? (isEn ? 'Stop' : 'إيقاف') : isEn ? 'Voice note' : 'إملاء صوتي'}</span>
               </button>
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(isEn ? QUICK_NOTE_CHIPS_EN : QUICK_NOTE_CHIPS_AR).map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() =>
+                    setVNotes((prev) => {
+                      const trimmed = prev.trim();
+                      if (!trimmed) return chip;
+                      if (trimmed.includes(chip)) return prev;
+                      return `${trimmed} • ${chip}`;
+                    })
+                  }
+                  className="min-h-[32px] px-2.5 rounded-xl bg-slate-100 hover:bg-teal-50 dark:bg-slate-800 dark:hover:bg-teal-950/40 text-slate-700 hover:text-teal-800 dark:text-slate-200 dark:hover:text-teal-300 text-xs font-medium border border-slate-200/80 dark:border-slate-700 transition-colors"
+                >
+                  + {chip}
+                </button>
+              ))}
+            </div>
             <textarea
               ref={notesRef}
               rows={3}
               value={vNotes}
-              onChange={(e) => setVNotes(e.target.value)}
+              onChange={(e) => {
+                setVNotes(e.target.value);
+                if (dictationHint) setDictationHint(null);
+              }}
               placeholder={
                 isEn
                   ? 'Key discussion points or follow-up requests...'
@@ -522,6 +564,44 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                   {interimText || (isEn ? 'Listening... speak now' : 'جاري الاستماع... تحدث الآن ثم اضغط إيقاف')}
                 </span>
               </p>
+            )}
+            {!listening && dictationHint && (
+              <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2 leading-relaxed">
+                {dictationHint}
+              </p>
+            )}
+          </div>
+
+          {/* Progressive Disclosure: Extra Details (Visit Date) */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300"
+            >
+              {detailsOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isEn ? 'Additional details' : 'تفاصيل إضافية'}{' '}
+                <span className="font-mono text-slate-500">({vDate})</span>
+              </span>
+            </button>
+            {detailsOpen && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 max-w-xs space-y-1">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Visit date' : 'تاريخ الزيارة'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={vDate}
+                  onChange={(e) => setVDate(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono"
+                />
+              </div>
             )}
           </div>
 

@@ -120,7 +120,7 @@ export const OrdersView: React.FC = () => {
       map.set(key, entry);
     });
     return Array.from(map.values()).sort(
-      (a, b) => b.overdueCount - a.overdueCount || b.IQD + b.USD * 1500 - (a.IQD + a.USD * 1500)
+      (a, b) => b.overdueCount - a.overdueCount || b.IQD - a.IQD || b.USD - a.USD
     );
   }, [data.orders, today]);
 

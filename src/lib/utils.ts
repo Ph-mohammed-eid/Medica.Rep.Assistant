@@ -302,3 +302,27 @@ export function getGreetingTitle(
   return isEn ? `Hello, ${name}` : `مرحباً، ${name}`;
 }
 
+export const GPS_ACCURACY_GATE_M = 40;
+
+export function isDoctorExactPin(d: Doctor): boolean {
+  const hasCoords = Boolean((d.coords || '').trim());
+  if (!hasCoords) return false;
+  if (d.coordsPrecision === 'approx') return false;
+  if (d.coordsSource === 'street_fallback') return false;
+  return true;
+}
+
+export function isDoctorApproxPin(d: Doctor): boolean {
+  if (!Boolean((d.coords || '').trim())) return false;
+  return d.coordsPrecision === 'approx' || d.coordsSource === 'street_fallback';
+}
+
+export function isDoctorMissingExactPin(d: Doctor): boolean {
+  return !isDoctorExactPin(d);
+}
+
+export function formatGpsAccuracy(m?: number, isEn = false): string {
+  if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0) return '';
+  const rounded = Math.round(m);
+  return isEn ? `±${rounded}m` : `±${rounded}م`;
+}

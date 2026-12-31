@@ -205,6 +205,7 @@ export async function parseDoctorsSpreadsheet(file: File): Promise<Doctor[]> {
       rawType: rawColor,
       mapLink,
       coords,
+      ...(coords ? { coordsPrecision: 'exact' as const, coordsSource: 'google_pin' as const } : {}),
       workPhone: get('workPhone'),
       phone: get('phone'),
       lastNote: noteParts.join(' | '),

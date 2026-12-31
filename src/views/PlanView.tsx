@@ -26,7 +26,7 @@ import {
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { Modal } from '../components/ui/Modal';
 
-const WEEK_DAYS = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+const WEEK_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 
 type PlanSubTab = 'plan' | 'products' | 'summary';
 
@@ -231,7 +231,7 @@ export const PlanView: React.FC = () => {
       <div className="grid grid-cols-3 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80 gap-1">
         {(
           [
-            ['plan', isEn ? 'Work Plan' : 'خطة العمل', data.planEntries.filter((e) => e.period === 'daily').length],
+            ['plan', isEn ? 'Work Plan' : 'خطة العمل', data.planEntries.filter((e) => e.period === period).length],
             ['products', isEn ? 'Products' : 'الأصناف والمخزون', data.products.length],
             ['summary', isEn ? 'Summary' : 'الملخص اليومي', null],
           ] as const

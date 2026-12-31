@@ -8,6 +8,17 @@ export type FontSizeMode = 'normal' | 'large';
 export type DoctorSortMode = 'default' | 'name' | 'cls' | 'specialty' | 'oldest';
 export type TrashType = 'doctor' | 'visit' | 'order' | 'plan' | 'product' | 'library';
 export type TabId = 'home' | 'plan' | 'visits' | 'orders' | 'library' | 'doctors' | 'map' | 'settings';
+export type CoordsPrecision = 'exact' | 'approx';
+export type CoordsSource = 'gps' | 'google_pin' | 'street_fallback' | 'manual';
+export type HomeSectionId = 'morning' | 'kpis' | 'plan' | 'alerts' | 'charts';
+
+export const DEFAULT_HOME_SECTION_ORDER: HomeSectionId[] = [
+  'morning',
+  'kpis',
+  'plan',
+  'alerts',
+  'charts',
+];
 
 export interface ColorOption {
   value: string;
@@ -37,6 +48,9 @@ export interface Doctor {
   rawType?: string;
   mapLink?: string;
   coords?: string;
+  coordsPrecision?: CoordsPrecision;
+  coordsSource?: CoordsSource;
+  coordsAccuracyM?: number;
   workPhone?: string;
   phone?: string;
   lastNote?: string;
@@ -149,6 +163,8 @@ export interface AppSettings {
   lang: AppLang;
   offDays: string[];
   hiddenSpecialties: string[];
+  startTab?: TabId;
+  homeSectionOrder?: HomeSectionId[];
 }
 
 export interface WorkspaceData {
@@ -206,6 +222,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lang: 'ar',
   offDays: ['الجمعة'],
   hiddenSpecialties: [],
+  startTab: 'home',
+  homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
 };
 
 export function createInitialWorkspace(): WorkspaceData {
@@ -221,6 +239,11 @@ export function createInitialWorkspace(): WorkspaceData {
     classOptions: DEFAULT_CLASS_OPTIONS.map((o) => ({ ...o })),
     dailySummaryText: '',
     lastBackupDate: '',
-    settings: { ...DEFAULT_SETTINGS, offDays: [...DEFAULT_SETTINGS.offDays], hiddenSpecialties: [] },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      offDays: [...DEFAULT_SETTINGS.offDays],
+      hiddenSpecialties: [],
+      homeSectionOrder: [...DEFAULT_HOME_SECTION_ORDER],
+    },
   };
 }

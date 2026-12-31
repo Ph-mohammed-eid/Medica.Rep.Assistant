@@ -11,8 +11,10 @@ export interface ResolveMapResult {
   coords?: string;
   resolvedUrl?: string;
   placeName?: string;
+  matchedQuery?: string;
   source?: MapResolveSource;
   precision?: 'exact' | 'approx';
+  approxLevel?: 'name' | 'street' | 'city';
   error?: string;
 }
 
@@ -235,12 +237,8 @@ export function extractCoordsWithMeta(
     const dms = parseDmsCoords(s);
     if (dms) return { coords: dms, source: 'dms' };
 
-    // 6. Google Maps viewport center (@LAT,LNG)
-    const mAt = s.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
-    if (mAt) {
-      const p = validLatLngPair(mAt[1], mAt[2]);
-      if (p) return { coords: p, source: 'url' };
-    }
+    // NOTE: Intentionally skip Google Maps viewport camera center (@LAT,LNG)
+    // because @lat,lng represents the screen center, NOT the exact clinic pin.
 
     // 7. Full offline Plus Code
     const plus = decodeFullPlusCode(s);
@@ -270,6 +268,20 @@ export function extractExactCoords(raw?: string): string | null {
   return extractCoordsWithMeta(raw)?.coords || null;
 }
 
+function safeDecodeParam(value: string): string {
+  let curr = value.replace(/\+/g, ' ');
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(curr);
+      if (next === curr) break;
+      curr = next;
+    } catch {
+      break;
+    }
+  }
+  return curr.replace(/\s+/g, ' ').trim();
+}
+
 /** Extract meaningful place name / address / short Plus Code query from a Maps link or shared text */
 export function extractPlaceQuery(raw?: string): string | null {
   if (!raw) return null;
@@ -288,18 +300,21 @@ export function extractPlaceQuery(raw?: string): string | null {
     );
   };
 
-  for (const variant of decodeMapVariants(trimmed)) {
+  // Match on HTML/JS-unescaped string first so %26 (&) inside q= never splits the query,
+  // then safely percent-decode the captured value into readable Arabic/UTF-8 text.
+  const variants = decodeMapVariants(trimmed);
+  for (const variant of variants) {
     // /maps/place/Al+Amal+Pharmacy/
     const mPlace = variant.match(/\/maps\/place\/([^/@?#]+)/i);
     if (mPlace?.[1]) {
-      const candidate = mPlace[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const candidate = safeDecodeParam(mPlace[1]);
       if (!isGeneric(candidate) && !extractExactCoords(candidate)) return candidate;
     }
 
     // /maps/search/?api=1&query=... or ?q=...
     const mQ = variant.match(/[?&](?:q|query|destination)=([^&#]+)/i);
     if (mQ?.[1]) {
-      const candidate = mQ[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const candidate = safeDecodeParam(mQ[1]);
       if (
         !isGeneric(candidate) &&
         !/^(?:cid|ftid|place_id):/i.test(candidate) &&
@@ -312,7 +327,7 @@ export function extractPlaceQuery(raw?: string): string | null {
     // /maps/search/NAME
     const mSearchPath = variant.match(/\/maps\/search\/([^/?#]+)/i);
     if (mSearchPath?.[1]) {
-      const candidate = mSearchPath[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const candidate = safeDecodeParam(mSearchPath[1]);
       if (!isGeneric(candidate) && !extractExactCoords(candidate)) return candidate;
     }
   }
@@ -452,12 +467,21 @@ export async function resolveShortMapUrl(
         placeName: data.placeName || placeFromText || undefined,
       };
     }
+    if (!data.coords || data.precision === 'approx' || data.source === 'geocode') {
+      return {
+        error:
+          data.error ||
+          'لا يحتوي هذا الرابط على موقع دقيق مضبوط — لم يتم عرض أو حفظ أي موقع تقريبي.',
+        resolvedUrl: data.resolvedUrl,
+        placeName: data.placeName || placeFromText || undefined,
+      };
+    }
     return {
       coords: data.coords,
       resolvedUrl: data.resolvedUrl,
       placeName: data.placeName || placeFromText || undefined,
       source: data.source || 'url',
-      precision: data.precision || (data.source === 'geocode' ? 'approx' : 'exact'),
+      precision: 'exact',
     };
   } catch {
     return { error: 'تأكد من توفر الإنترنت لفك الروابط المختصرة.' };

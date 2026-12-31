@@ -38,6 +38,8 @@ interface WorkspaceContextValue {
   syncStatus: SyncStatus;
   toast: string | null;
   showToast: (msg: string) => void;
+  hasUnsavedDraft: boolean;
+  setDraftDirty: (key: string, dirty: boolean) => void;
   signInWithGoogle: () => Promise<void>;
   signOutCloud: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -142,6 +144,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [authReady, setAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [toast, setToast] = useState<string | null>(null);
+  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
+  const dirtyKeysRef = useRef<Set<string>>(new Set());
   const isOnline = useOnlineStatus();
   const toastTimer = useRef<number | null>(null);
   const metaSaveTimer = useRef<number | null>(null);
@@ -149,6 +153,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const userRef = useRef<User | null>(null);
   dataRef.current = data;
   userRef.current = user;
+
+  const setDraftDirty = useCallback((key: string, dirty: boolean) => {
+    const next = dirtyKeysRef.current;
+    if (dirty) next.add(key);
+    else next.delete(key);
+    setHasUnsavedDraft(next.size > 0);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -452,12 +463,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const importDoctors = useCallback(
     (incoming: Doctor[], mode: 'merge' | 'replace') => {
       const u = userRef.current;
+      const now = Date.now();
+      const stampedIncoming = incoming.map((d) => ({ ...d, updatedAtMs: now }));
       if (mode === 'replace') {
         const oldDocs = dataRef.current.doctors;
-        setData((prev) => ({ ...prev, doctors: incoming }));
+        setData((prev) => ({ ...prev, doctors: stampedIncoming }));
         if (u) {
           void Promise.all(oldDocs.map((d) => deleteCloudItem(u.uid, 'doctors', d.id))).catch(() => {});
-          void pushBatchToCloud(u.uid, 'doctors', incoming).catch(() => {});
+          void pushBatchToCloud(u.uid, 'doctors', stampedIncoming).catch(() => {});
         }
         return;
       }
@@ -465,14 +478,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const toSync: Doctor[] = [];
       setData((prev) => {
         const nextDocs = [...prev.doctors];
-        incoming.forEach((item) => {
+        stampedIncoming.forEach((item) => {
           const exIdx = nextDocs.findIndex(
             (d) =>
               d.name.trim() === item.name.trim() &&
               (!item.pharmacy || (d.pharmacy || '').trim() === item.pharmacy.trim())
           );
           if (exIdx >= 0) {
-            const updated: Doctor = { ...nextDocs[exIdx] };
+            const updated: Doctor = { ...nextDocs[exIdx], updatedAtMs: now };
             (
               [
                 'specialty',
@@ -481,6 +494,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 'cls',
                 'mapLink',
                 'coords',
+                'coordsPrecision',
+                'coordsSource',
                 'color',
                 'workPhone',
                 'phone',
@@ -491,8 +506,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 'lastNote',
               ] as const
             ).forEach((k) => {
-              if (item[k]) updated[k] = item[k];
+              const val = item[k];
+              if (val !== undefined && val !== '') {
+                (updated as unknown as Record<string, unknown>)[k] = val;
+              }
             });
+            if (typeof item.coordsAccuracyM === 'number' && Number.isFinite(item.coordsAccuracyM)) {
+              updated.coordsAccuracyM = item.coordsAccuracyM;
+            }
             nextDocs[exIdx] = updated;
             toSync.push(updated);
           } else {
@@ -590,11 +611,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setData((prev) => {
         const doctors = prev.doctors.map((d) => {
           if (d.id === stampedVisit.doctorId || d.name === stampedVisit.doctor) {
+            const isNewerOrEqual = !d.lastVisit || stampedVisit.date >= d.lastVisit;
             const nextDoc: Doctor = {
               ...d,
-              lastVisit: stampedVisit.date,
+              lastVisit: isNewerOrEqual ? stampedVisit.date : d.lastVisit,
               visits: Number(d.visits || 0) + 1,
-              lastNote: stampedVisit.notes?.trim() ? stampedVisit.notes.trim() : d.lastNote,
+              lastNote:
+                isNewerOrEqual && stampedVisit.notes?.trim()
+                  ? stampedVisit.notes.trim()
+                  : d.lastNote,
               updatedAtMs: now,
             };
             updatedDoc = nextDoc;
@@ -638,7 +663,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const tr = makeTrashEntry('visit', `${target.doctor} (${target.date})`, target);
       const now = Date.now();
       let updatedProd: Product | null = null;
+      let updatedDoc: Doctor | null = null;
       setData((prev) => {
+        const remainingVisits = prev.visits.filter((v) => v.id !== id);
+        const doctors = prev.doctors.map((d) => {
+          if (d.id === target.doctorId || d.name === target.doctor) {
+            const docVisits = remainingVisits.filter(
+              (v) => v.doctorId === d.id || v.doctor === d.name
+            );
+            const latestDate = docVisits.reduce(
+              (max, v) => (v.date > max ? v.date : max),
+              ''
+            );
+            const nextDoc: Doctor = {
+              ...d,
+              visits: Math.max(0, Number(d.visits || 0) - 1),
+              lastVisit: d.lastVisit === target.date ? latestDate : d.lastVisit,
+              updatedAtMs: now,
+            };
+            updatedDoc = nextDoc;
+            return nextDoc;
+          }
+          return d;
+        });
         const products =
           restoreStock && target.samples > 0
             ? prev.products.map((p) => {
@@ -656,7 +703,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             : prev.products;
         return {
           ...prev,
-          visits: prev.visits.filter((v) => v.id !== id),
+          visits: remainingVisits,
+          doctors,
           products,
           trash: [tr, ...prev.trash],
         };
@@ -664,6 +712,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       cloudDelete('visits', id);
       cloudSave('trash', tr);
       if (updatedProd) cloudSave('products', updatedProd);
+      if (updatedDoc) cloudSave('doctors', updatedDoc);
     },
     [cloudDelete, cloudSave]
   );
@@ -963,6 +1012,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         syncStatus,
         toast,
         showToast,
+        hasUnsavedDraft,
+        setDraftDirty,
         signInWithGoogle,
         signOutCloud,
         syncNow,

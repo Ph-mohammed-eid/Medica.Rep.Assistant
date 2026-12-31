@@ -267,22 +267,36 @@ function isGenericPlaceName(name: string): boolean {
   );
 }
 
+function safeDecodeParam(value: string): string {
+  let curr = value.replace(/\+/g, ' ');
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(curr);
+      if (next === curr) break;
+      curr = next;
+    } catch {
+      break;
+    }
+  }
+  return curr.replace(/\s+/g, ' ').trim();
+}
+
 function extractPlaceNameFromUrlOrText(raw: string): string | null {
   if (!raw) return null;
   for (const variant of decodeCandidate(raw.trim())) {
     const mPlace = variant.match(/\/maps\/place\/([^/@?#]+)/i);
     if (mPlace?.[1]) {
-      const c = mPlace[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mPlace[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
     const mQ = variant.match(/[?&](?:q|query|destination)=([^&#]+)/i);
     if (mQ?.[1]) {
-      const c = mQ[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mQ[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
     const mSearch = variant.match(/\/maps\/search\/([^/?#]+)/i);
     if (mSearch?.[1]) {
-      const c = mSearch[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mSearch[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
   }
@@ -392,11 +406,50 @@ function extractFromHtml(bodyText: string): {
   return { placeName };
 }
 
-async function geocodePlaceQuery(query: string): Promise<{ coords: string; displayName?: string } | null> {
-  const clean = query.trim().slice(0, 160);
-  if (!clean || isGenericPlaceName(clean)) return null;
+interface GeoCandidate {
+  query: string;
+  level: 'name' | 'street' | 'city';
+}
+
+function buildProgressiveGeoQueries(raw: string): GeoCandidate[] {
+  const decoded = safeDecodeParam(raw).slice(0, 180);
+  if (!decoded || isGenericPlaceName(decoded)) return [];
+  const seen = new Set<string>();
+  const out: GeoCandidate[] = [];
+  const push = (q: string, level: 'name' | 'street' | 'city') => {
+    const clean = q.replace(/\s+/g, ' ').replace(/^[\s,،]+|[\s,،]+$/g, '').trim();
+    if (!clean || isGenericPlaceName(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ query: clean, level });
+  };
+
+  const segments = decoded
+    .split(/[,،]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+
+  push(decoded, 'name');
+  if (segments.length >= 3) {
+    push(segments.slice(1).join(', '), 'street');
+    if (segments.length >= 4) {
+      push(segments.slice(2).join(', '), 'city');
+      push(segments.slice(1, 3).join(', '), 'street');
+    } else {
+      push(segments.slice(segments.length - 2).join(', '), 'city');
+    }
+  } else if (segments.length === 2) {
+    push(segments[1], 'city');
+  }
+  return out.slice(0, 4);
+}
+
+async function fetchNominatimSingle(
+  clean: string
+): Promise<{ coords: string; displayName?: string } | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4500);
+  const timeout = setTimeout(() => controller.abort(), 3200);
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=ar,en&q=${encodeURIComponent(clean)}`;
     const res = await fetch(url, {
@@ -415,6 +468,29 @@ async function geocodePlaceQuery(query: string): Promise<{ coords: string; displ
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function geocodePlaceQuery(
+  query: string
+): Promise<{
+  coords: string;
+  displayName?: string;
+  matchedQuery: string;
+  approxLevel: 'name' | 'street' | 'city';
+} | null> {
+  const candidates = buildProgressiveGeoQueries(query);
+  for (const cand of candidates) {
+    const hit = await fetchNominatimSingle(cand.query);
+    if (hit) {
+      return {
+        coords: hit.coords,
+        displayName: hit.displayName,
+        matchedQuery: cand.query,
+        approxLevel: cand.level,
+      };
+    }
+  }
+  return null;
 }
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
@@ -475,6 +551,8 @@ export async function onRequestPost(context: PagesEventContext): Promise<Respons
           {
             coords: geo.coords,
             placeName: bestPlaceName || rawInput,
+            matchedQuery: geo.matchedQuery,
+            approxLevel: geo.approxLevel,
             source: 'geocode',
             precision: 'approx',
           },
@@ -604,6 +682,8 @@ export async function onRequestPost(context: PagesEventContext): Promise<Respons
             coords: geo.coords,
             resolvedUrl: lastValidMapsUrl,
             placeName: bestPlaceName,
+            matchedQuery: geo.matchedQuery,
+            approxLevel: geo.approxLevel,
             source: 'geocode',
             precision: 'approx',
           },

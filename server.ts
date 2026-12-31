@@ -95,7 +95,10 @@ function isAllowedMapUrl(raw: string, allowHelpers = false): URL | null {
       }
       if (
         parsed.pathname === '/' &&
-        (parsed.searchParams.has('q') || parsed.searchParams.has('ll') || parsed.searchParams.has('cid'))
+        (parsed.searchParams.has('q') ||
+          parsed.searchParams.has('ll') ||
+          parsed.searchParams.has('cid') ||
+          parsed.searchParams.has('ftid'))
       ) {
         return parsed;
       }
@@ -105,6 +108,30 @@ function isAllowedMapUrl(raw: string, allowHelpers = false): URL | null {
   } catch {
     return null;
   }
+}
+
+function extractCidEmbedUrl(raw: string): string | null {
+  if (!raw) return null;
+  for (const variant of decodeCandidate(raw)) {
+    const cidParam = variant.match(/[?&]cid=(\d{5,25})\b/i)?.[1];
+    if (cidParam) {
+      return `https://maps.google.com/maps?cid=${cidParam}&output=embed`;
+    }
+    const ftidMatch =
+      variant.match(/[?&]ftid=0x[0-9a-f]+:(0x[0-9a-f]+)/i)?.[1] ||
+      variant.match(/!1s0x[0-9a-f]+:(0x[0-9a-f]+)/i)?.[1];
+    if (ftidMatch) {
+      try {
+        const cidDec = BigInt(ftidMatch).toString(10);
+        if (/^\d{5,25}$/.test(cidDec)) {
+          return `https://maps.google.com/maps?cid=${cidDec}&output=embed`;
+        }
+      } catch {
+        // ignore invalid BigInt
+      }
+    }
+  }
+  return null;
 }
 
 function unwrapHelperUrl(parsed: URL): string | null {
@@ -244,11 +271,7 @@ function extractCoordsWithSource(
     }
     const dms = parseDmsCoords(s);
     if (dms) return { coords: dms, source: 'dms' };
-    const mAt = s.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
-    if (mAt) {
-      const p = validPair(mAt[1], mAt[2]);
-      if (p) return { coords: p, source: 'url' };
-    }
+    // Intentionally skip viewport camera center (@LAT,LNG) — it is NOT the exact building pin.
     const plus = decodeFullPlusCode(s);
     if (plus) return { coords: plus, source: 'pluscode' };
     const mBare = s.match(/^\s*(-?\d{1,2}\.\d+)\s*[,\s]\s*(-?\d{1,3}\.\d+)\s*$/);
@@ -277,22 +300,36 @@ function isGenericPlaceName(name: string): boolean {
   );
 }
 
+function safeDecodeParam(value: string): string {
+  let curr = value.replace(/\+/g, ' ');
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(curr);
+      if (next === curr) break;
+      curr = next;
+    } catch {
+      break;
+    }
+  }
+  return curr.replace(/\s+/g, ' ').trim();
+}
+
 function extractPlaceNameFromUrlOrText(raw: string): string | null {
   if (!raw) return null;
   for (const variant of decodeCandidate(raw.trim())) {
     const mPlace = variant.match(/\/maps\/place\/([^/@?#]+)/i);
     if (mPlace?.[1]) {
-      const c = mPlace[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mPlace[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
     const mQ = variant.match(/[?&](?:q|query|destination)=([^&#]+)/i);
     if (mQ?.[1]) {
-      const c = mQ[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mQ[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
     const mSearch = variant.match(/\/maps\/search\/([^/?#]+)/i);
     if (mSearch?.[1]) {
-      const c = mSearch[1].replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+      const c = safeDecodeParam(mSearch[1]);
       if (!isGenericPlaceName(c) && !extractCoordsWithSource(c)) return c;
     }
   }
@@ -308,12 +345,51 @@ function extractPlaceNameFromUrlOrText(raw: string): string | null {
   return null;
 }
 
+function extractFromEmbedHtml(bodyText: string): {
+  coords?: string;
+  placeName?: string;
+} {
+  if (!bodyText.includes('initEmbed(')) return {};
+
+  // Exact place entity tuple: ["0x...:0x...","Place Name",[LAT,LNG],"CID"]
+  const entityMatch = bodyText.match(
+    /"0x[0-9a-f]+:0x[0-9a-f]+"\s*,\s*"([^"]{1,240})"\s*,\s*\[\s*(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})\s*\]\s*,\s*"\d{5,25}"/i
+  );
+  if (entityMatch) {
+    const p = validPair(entityMatch[2], entityMatch[3]);
+    if (p) {
+      const rawName = entityMatch[1].replace(/\\u0026/gi, '&').replace(/\\"/g, '"').trim();
+      const placeName = rawName && !isGenericPlaceName(rawName) ? rawName : undefined;
+      return { coords: p, placeName };
+    }
+  }
+
+  // Exact E7 integer coordinates: ["dec1","dec2"],"/g/...",null,[latE7,lngE7]
+  const e7Match = bodyText.match(
+    /"\d{5,25}"\s*,\s*"\d{5,25}"\s*\]\s*,\s*"\/[gm]\/[^"]+"\s*,\s*null\s*,\s*\[\s*(-?\d{7,10})\s*,\s*(-?\d{7,11})\s*\]/i
+  );
+  if (e7Match) {
+    const lat = Number(e7Match[1]) / 1e7;
+    const lng = Number(e7Match[2]) / 1e7;
+    if (validNumbers(lat, lng)) {
+      return { coords: formatPair(lat, lng) };
+    }
+  }
+
+  return {};
+}
+
 function extractFromHtml(bodyText: string): {
   coords?: string;
   source?: 'html';
   nextUrl?: string;
   placeName?: string;
 } {
+  const embedHit = extractFromEmbedHtml(bodyText);
+  if (embedHit.coords) {
+    return { coords: embedHit.coords, source: 'html', placeName: embedHit.placeName };
+  }
+
   let placeName: string | undefined;
   const titleRaw =
     bodyText.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
@@ -341,6 +417,8 @@ function extractFromHtml(bodyText: string): {
     if (!match) continue;
     const hit = extractCoordsWithSource(match);
     if (hit) return { coords: hit.coords, source: 'html', placeName };
+    const cidEmbed = extractCidEmbedUrl(match);
+    if (cidEmbed) return { nextUrl: cidEmbed, placeName };
     const next = isAllowedMapUrl(match, true);
     if (next) return { nextUrl: unwrapHelperUrl(next) || next.toString(), placeName };
   }
@@ -353,32 +431,44 @@ function extractFromHtml(bodyText: string): {
     if (p) return { coords: p, source: 'html', placeName };
   }
 
+  // Only trust staticmap when explicit pin markers= param is present.
+  // NEVER trust staticmap?center= because Google falls back to server IP / London center!
   const staticImg =
     bodyText.match(/<meta[^>]+itemprop=["']image["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
     bodyText.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
     '';
-  if (staticImg && /markers=/i.test(staticImg)) {
-    const markerHit = extractCoordsWithSource(staticImg);
-    if (markerHit) return { coords: markerHit.coords, source: 'html', placeName };
+  if (staticImg) {
+    const unescapedImg = staticImg.replace(/&amp;/gi, '&');
+    if (/markers=/i.test(unescapedImg)) {
+      const markerHit = extractCoordsWithSource(unescapedImg);
+      if (markerHit) return { coords: markerHit.coords, source: 'html', placeName };
+    }
   }
 
   const mapsUrls =
     bodyText.match(/https:\/\/(?:www\.|maps\.)?google\.[a-z.]{2,6}\/maps\/[^\s"'<>\\)]+/gi) || [];
-  for (const u of mapsUrls.slice(0, 25)) {
+  for (const u of mapsUrls.slice(0, 35)) {
     const hit = extractCoordsWithSource(u);
     if (hit) return { coords: hit.coords, source: 'html', placeName };
   }
 
-  const pinMatch = bodyText.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+  // Exact Google Maps protobuf/JS place pin formats
+  const pinMatch = bodyText.match(/!3d(-?\d{1,2}\.\d{4,})!4d(-?\d{1,3}\.\d{4,})/);
   if (pinMatch) {
     const p = validPair(pinMatch[1], pinMatch[2]);
     if (p) return { coords: p, source: 'html', placeName };
   }
 
-  const embedMatch = bodyText.match(/!2d(-?\d{1,3}\.\d+)!3d(-?\d{1,2}\.\d+)/);
+  const embedMatch = bodyText.match(/!2d(-?\d{1,3}\.\d{4,})!3d(-?\d{1,2}\.\d{4,})/);
   if (embedMatch) {
     const p = validPair(embedMatch[2], embedMatch[1]);
     if (p) return { coords: p, source: 'html', placeName };
+  }
+
+  // Check for embedded ftid/cid inside JS redirect or HTML so we can query exact output=embed
+  const bodyCidEmbed = extractCidEmbedUrl(bodyText.slice(0, 120000));
+  if (bodyCidEmbed) {
+    return { nextUrl: bodyCidEmbed, placeName };
   }
 
   const jsRedirect = bodyText.match(
@@ -400,31 +490,6 @@ function extractFromHtml(bodyText: string): {
   }
 
   return { placeName };
-}
-
-async function geocodePlaceQuery(query: string): Promise<{ coords: string; displayName?: string } | null> {
-  const clean = query.trim().slice(0, 160);
-  if (!clean || isGenericPlaceName(clean)) return null;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4500);
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=ar,en&q=${encodeURIComponent(clean)}`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'MedRepFieldAssistant/1.0' },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const arr = (await res.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
-    const top = arr?.[0];
-    if (!top?.lat || !top?.lon) return null;
-    const pair = validPair(top.lat, top.lon);
-    if (!pair) return null;
-    return { coords: pair, displayName: top.display_name };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 async function startServer() {
@@ -461,21 +526,10 @@ async function startServer() {
 
     const initialUrl = isAllowedMapUrl(rawInput, true);
     if (!initialUrl) {
-      if (rawInput.length >= 4 && !/https?:\/\//i.test(rawInput)) {
-        const geo = await geocodePlaceQuery(
-          hintInput && !rawInput.includes(hintInput) ? `${rawInput} ${hintInput}` : rawInput
-        );
-        if (geo) {
-          res.json({
-            coords: geo.coords,
-            placeName: bestPlaceName || rawInput,
-            source: 'geocode',
-            precision: 'approx',
-          });
-          return;
-        }
-      }
-      res.status(400).json({ error: 'يُسمح فقط بروابط Google Maps الآمنة أو الإحداثيات.' });
+      res.status(400).json({
+        error:
+          'أدخل رابط Google Maps صالحاً أو إحداثيات رقمية دقيقة (مثل 31.043900, 46.257300). لا يتم حفظ مواقع تقريبية.',
+      });
       return;
     }
 
@@ -501,6 +555,12 @@ async function startServer() {
 
         if (!bestPlaceName) {
           bestPlaceName = extractPlaceNameFromUrlOrText(finalUrlStr) || undefined;
+        }
+
+        // Jump straight to Google's exact 3KB place embed when cid/ftid/!1s hex ID is available
+        const fastCidEmbed = extractCidEmbedUrl(finalUrlStr);
+        if (fastCidEmbed && finalUrlStr !== fastCidEmbed && !visited.has(fastCidEmbed)) {
+          finalUrlStr = fastCidEmbed;
         }
 
         if (visited.has(finalUrlStr)) break;
@@ -558,7 +618,7 @@ async function startServer() {
             continue;
           }
 
-          const bodyText = (await response.text()).slice(0, 180000);
+          const bodyText = (await response.text()).slice(0, 750000);
           const extracted = extractFromHtml(bodyText);
           if (extracted.placeName && !bestPlaceName) {
             bestPlaceName = extracted.placeName;
@@ -573,6 +633,12 @@ async function startServer() {
             });
             return;
           }
+          const cidCandidate = extractCidEmbedUrl(finalUrlStr);
+          if (cidCandidate && !visited.has(cidCandidate)) {
+            finalUrlStr = cidCandidate;
+            hops += 1;
+            continue;
+          }
           if (extracted.nextUrl && !visited.has(extracted.nextUrl)) {
             finalUrlStr = extracted.nextUrl;
             hops += 1;
@@ -584,24 +650,11 @@ async function startServer() {
         }
       }
 
-      const geoQuery = bestPlaceName || hintInput;
-      if (geoQuery && !isGenericPlaceName(geoQuery)) {
-        const geo = await geocodePlaceQuery(geoQuery);
-        if (geo) {
-          res.json({
-            coords: geo.coords,
-            resolvedUrl: lastValidMapsUrl,
-            placeName: bestPlaceName,
-            source: 'geocode',
-            precision: 'approx',
-          });
-          return;
-        }
-      }
-
+      // Strictly exact policy: never fall back to approximate street/city geocoding
+      void hintInput;
       res.status(422).json({
         error:
-          'لم يُرجِع Google إحداثيات رقمية لهذا الرابط. يمكنك عرضه بالاسم داخل الخريطة أو تثبيت GPS.',
+          'لم يُرجِع هذا الرابط إحداثيات دقيقة من Google — لم يتم حفظ موقع تقريبي. ثبّت الدبوس بالنقر على الخريطة أو استخدم GPS عند الباب أو انسخ الإحداثيات من التطبيق.',
         resolvedUrl: lastValidMapsUrl,
         placeName: bestPlaceName,
       });
